@@ -62,8 +62,7 @@
           <a href="../../infra-resilience-throughput/">切换至完整译文版 →</a>
         </div>
       </header>
-      <article class="prose"><div class="callout" markdown="1">
-<p><strong>本章学习目标（AI Infra 实战视角）</strong></p>
+      <article class="prose"><div class="callout"><p><strong>本章学习目标（AI Infra 实战视角）</strong></p>
 <p>如果说上一章聚焦于“单卡算得快、多卡连得快”，那么本章则直面大规模预训练最残酷的工程现实：<strong>如何让 384 张（乃至数千张）GPU 连续数周稳定输出高 Goodput（有效训练吞吐）？</strong> 我们将沿着三条主线展开系统级拆解：</p>
 <ol>
 <li><strong>存储拓扑与 I/O 带宽预算</strong>：剖析 PCIe/NVMe 局部性、GPUDirect Storage（GDS）DMA 通路、WekaFS / FSx for Lustre / S3 分层架构，并推导数据加载与异步 Checkpoint 的带宽预算模型。</li>
@@ -309,8 +308,7 @@ S_{\text{ckpt}} \approx 14 \cdot N_{\text{params}} \text{ (Bytes)}
 <figure class="book-figure"><img src="../../assets/images/image_27d1384e-bcac-80b1-9ffb-ec29d0021ccc.png" alt="Grafana 监控面板实时捕捉的 GPU 集群过热降频事件：底部柱状图对应 DCGM_FI_DEV_CLOCK_THROTTLE_REASONS 非零时段。" loading="lazy" /><figcaption>Grafana 监控面板实时捕捉的 GPU 集群过热降频事件：底部柱状图对应 DCGM_FI_DEV_CLOCK_THROTTLE_REASONS 非零时段。</figcaption></figure>
 <p>在压力测试中，单张过热降频的 GPU 直接令 15–16 节点规模下的跨节点 All-Reduce 有效带宽从 <strong>350 GB/s 暴跌至 100 GB/s</strong>（损失 <strong>71%</strong> 的集群通信效率）：</p>
 <figure class="book-figure plotly-embed"><iframe src="../../embeds/e88_nccl-all-reduce-bandwidth-plot-throttling.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>压力测试期间跨节点 All-Reduce 带宽变化曲线：超过 14 节点后带宽从 350 GB/s 骤降至 100 GB/s，根因仅为单张 GPU 触发过热降频导致全局同步阻塞。</figcaption></figure>
-<div class="callout" markdown="1">
-<p><strong>工程铁律：识别“灰故障（Gray Failure）”比处理“硬宕机”更重要</strong></p>
+<div class="callout"><p><strong>工程铁律：识别“灰故障（Gray Failure）”比处理“硬宕机”更重要</strong></p>
 <p>一张彻底掉线（Xid 79）的 GPU 会触发作业立即崩溃并在数分钟内自动换机重启；而一张因散热不良持续降频 30% 的“慢卡”不会触发任何报错，却能让 384 张卡在不知不觉中白白损耗 30%–70% 的算力预算。务必将 <code>DCGM_FI_DEV_CLOCK_THROTTLE_REASONS</code> 与单步耗时分位数（p99 vs p50）纳入核心告警！</p>
 </div>
 <h3 id="24-数学推导goodput-与-youngdaly-最优-checkpoint-间隔公式">2.4 数学推导：Goodput 与 Young–Daly 最优 Checkpoint 间隔公式</h3>
@@ -517,8 +515,7 @@ B_{\text{tok, gpu}} \ge \frac{216 \times 10^{12}}{42 \times 10^{9}} \approx 5{,}
 <li><strong>权衡 <code>PP</code> 与选择性激活重计算（Selective Activation Checkpointing）</strong>：若在长上下文阶段（如 64k）激活值依然爆显存，可引入 <strong>Context Parallelism（CP）</strong>（Ring Attention）与选择性激活重计算，而非贸然在 <code>GRAD_ACC</code> 很小时引入高气泡 <code>PP</code>。</li>
 </ol>
 </div></details>
-<div class="callout" markdown="1">
-<p><strong>基础设施篇核心收官清单</strong></p>
+<div class="callout"><p><strong>基础设施篇核心收官清单</strong></p>
 <ol>
 <li><strong>存储分层</strong>：热 Checkpoint 落本地 NVMe RAID 0（<code>/scratch</code>，1–8 MiB 块写），通过异步 D2H + 后台线程卸载至 S3，共享语料放并行文件系统（WekaFS）并打包大 Shard 规避小文件 IOPS 陷阱。</li>
 <li><strong>故障零盲区</strong>：开跑前 <code>gpu-fryer</code> + <code>dcgmi diag -r 2/3</code> 剔除病卡；运行期锁定节点预留，用 Prometheus + Grafana + Slack 死盯 <code>DCGM_FI_DEV_CLOCK_THROTTLE_REASONS</code> 与 Xid/ECC；用 <code>SBATCH --requeue</code> + 自动化 LightEval 把重启与评测成本压至最低。</li>

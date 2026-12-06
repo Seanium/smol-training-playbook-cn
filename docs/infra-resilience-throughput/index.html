@@ -63,8 +63,7 @@
         </div>
       </header>
       <article class="prose"><h2 id="gpu-与存储系统通信">GPU 与存储系统通信</h2>
-<div class="callout" markdown="1">
-<p><strong>核心摘要（TL;DR）：</strong> GPU 与存储系统之间的 I/O 会通过数据加载与 Checkpoint 持久化直接影响训练效率。GPUDirect Storage（GDS）允许数据绕过 CPU 在 GPU 显存与存储设备之间直接传输，从而获得更优性能。即便在我们的集群中尚未启用 GDS，本地 NVMe RAID 阵列（8 × 3.5 TB 组成 RAID 0）依然能提供 <strong>26.59 GiB/s</strong> 带宽与 <strong>337k IOPS</strong>（比网络存储快 <strong>6.3×</strong>），非常适合用于存放 Checkpoint。</p>
+<div class="callout"><p><strong>核心摘要（TL;DR）：</strong> GPU 与存储系统之间的 I/O 会通过数据加载与 Checkpoint 持久化直接影响训练效率。GPUDirect Storage（GDS）允许数据绕过 CPU 在 GPU 显存与存储设备之间直接传输，从而获得更优性能。即便在我们的集群中尚未启用 GDS，本地 NVMe RAID 阵列（8 × 3.5 TB 组成 RAID 0）依然能提供 <strong>26.59 GiB/s</strong> 带宽与 <strong>337k IOPS</strong>（比网络存储快 <strong>6.3×</strong>），非常适合用于存放 Checkpoint。</p>
 </div>
 <p>GPU 与存储系统之间的互联常被忽视，但它对训练效率有着举足轻重的影响。在训练过程中，GPU 需要持续从存储系统读取训练数据，并周期性地将模型状态写回存储系统（即 <strong>Checkpointing</strong>）。对于现代大规模训练任务而言，如果未能妥善优化这些 I/O 操作，它们很快就会演变为性能瓶颈。</p>
 <h3 id="理解存储拓扑">理解存储拓扑</h3>
@@ -140,8 +139,7 @@ weka-hopper.hpc.internal.huggingface.tech/default  393T  263T  131T  67% /fsx
 <li><code>/dev/md0</code>（28 TB 本地 NVMe RAID）挂载于 <code>/scratch</code>，仅使用了 1%，仍有 28 TB 可用。这就是由 8 × 3.5 TB NVMe 实例存储 SSD 组成的本地 RAID 阵列。</li>
 </ul>
 <p>本地 NVMe RAID 阵列（<code>/scratch</code>）提供最快的 I/O 性能，而网络文件系统则提供更大的共享存储容量。</p>
-<div class="callout" markdown="1">
-<p><strong>存储技术速览</strong></p>
+<div class="callout"><p><strong>存储技术速览</strong></p>
 <ul>
 <li><strong>RAID（独立磁盘冗余阵列，Redundant Array of Independent Disks）：</strong> 通过数据条带化（striping）、校验（parity）或镜像（mirroring）将多块硬盘组合在一起，以提升读写性能或可靠性。</li>
 <li><strong>NVMe（非易失性内存主机控制器接口规范，Non-Volatile Memory Express）：</strong> 专为固态硬盘设计的高性能存储协议，直接通过 PCIe 总线互联，相比 SATA/SAS 具备更高吞吐量与更低延迟。</li>
@@ -170,8 +168,7 @@ weka-hopper.hpc.internal.huggingface.tech/default  393T  263T  131T  67% /fsx
 </ul>
 </li>
 </ul>
-<div class="callout" markdown="1">
-<p><strong>什么是 IOPS？</strong></p>
+<div class="callout"><p><strong>什么是 IOPS？</strong></p>
 <p>IOPS（每秒输入/输出操作数）衡量存储系统每秒能够完成的独立 I/O 请求数量，可依据 <code>gdsio</code> 输出按 <code>ops / total_time</code> 计算。IOPS 在以下场景尤为关键：</p>
 <ul>
 <li>采用小块 I/O 的随机访问模式；</li>
@@ -288,13 +285,11 @@ Successfully ran diagnostic for group.
 <p>过热降频造成的伤害绝不仅限于受影响的那一张卡，而是会沿着分布式同步链路向全集群级联放大。在压力测试中，我们亲眼目睹了单台降频节点如何重创整个集群的集合通信性能：</p>
 <figure class="book-figure plotly-embed"><iframe src="../embeds/e88_nccl-all-reduce-bandwidth-plot-throttling.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>压力测试期间跨节点 All-Reduce 带宽随节点数扩展的变化曲线。14 节点之后的断崖式暴跌（从 350 GB/s 跌至 100 GB/s）是由单张发生过热降频的 GPU 引起的，充分说明一个慢节点就能扼住整个分布式训练流水线的咽喉。</figcaption></figure>
 <p>这张图展示了节点规模从 1 扩展到 16 时 All-Reduce 带宽的变化情况。请注意在超过 14 个节点后出现的断崖式暴跌——带宽从 350 GB/s 骤降至 100 GB/s，而我们的预期本应维持在 300 GB/s 以上。这并非网络故障：仅仅是一台发生过热降频的节点变成了木桶短板，迫使所有其他节点在梯度同步阶段原地空等。在分布式训练中，你的整体速度永远取决于最慢的那台节点。</p>
-<div class="callout" markdown="1">
-<p><strong>关键教训：</strong> 在投入长期大规模训练之前，务必使用前文提到的压测工具对硬件进行充分拷机，提前暴露散热与供电短板。训练期间持续借助 DCGM 遥测监控温度，并针对真实环境的散热边界做好性能预期。同时建议确认所有 GPU 的时钟频率已锁定在最高性能档位。如果你想深入了解为何 GPU 会因功耗墙约束而无法持续维持标称算力，强烈推荐阅读 Horace He 关于<a href="https://www.thonking.ai/p/strangely-matrix-multiplications">功耗降频（power throttling）的深度分析</a>。</p>
+<div class="callout"><p><strong>关键教训：</strong> 在投入长期大规模训练之前，务必使用前文提到的压测工具对硬件进行充分拷机，提前暴露散热与供电短板。训练期间持续借助 DCGM 遥测监控温度，并针对真实环境的散热边界做好性能预期。同时建议确认所有 GPU 的时钟频率已锁定在最高性能档位。如果你想深入了解为何 GPU 会因功耗墙约束而无法持续维持标称算力，强烈推荐阅读 Horace He 关于<a href="https://www.thonking.ai/p/strangely-matrix-multiplications">功耗降频（power throttling）的深度分析</a>。</p>
 </div>
 <h3 id="checkpoint-管理">Checkpoint 管理</h3>
 <p>Checkpoint 是漫长训练过程中的安全网。我们定期保存 Checkpoint 主要出于三个现实原因：故障恢复、通过定期评测监控训练进展，以及向开源社区分享中间权重供学术研究。其中，故障恢复最为核心——一旦训练崩溃，我们希望从最近一次保存的 Checkpoint 立即重启，从而确保最多只损失一个保存周期的算力（例如，每 4 小时保存一次，则立即恢复时最多损失 4 小时进度）。</p>
-<div class="callout" markdown="1">
-<p><strong>自动化你的断点续训流程：</strong> 尽可能将恢复流程全自动化。例如在 Slurm 集群上，只需在作业脚本中添加 <code>SBATCH --requeue</code>，作业在异常退出后便能自动重新排队并从最新 Checkpoint 续训。这样就避免了苦等值班人员发现故障再手动重启所浪费的宝贵机时。</p>
+<div class="callout"><p><strong>自动化你的断点续训流程：</strong> 尽可能将恢复流程全自动化。例如在 Slurm 集群上，只需在作业脚本中添加 <code>SBATCH --requeue</code>，作业在异常退出后便能自动重新排队并从最新 Checkpoint 续训。这样就避免了苦等值班人员发现故障再手动重启所浪费的宝贵机时。</p>
 </div>
 <p>在落地断点续训机制时，有两项至关重要的工程细节必须牢记：</p>
 <ul>

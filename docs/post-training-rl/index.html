@@ -112,8 +112,7 @@
 <p>如下图所示，两种推理模式的域内收益都非常显著：在 IFEval 上，APO-zero 相比 SFT 检查点直接提升了 15–20 个百分点！</p>
 <figure class="book-figure plotly-embed"><iframe src="../embeds/e59_d3-po-loss-ablations.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>偏好优化损失函数消融对比：DPO、APO-zero 与 APO-down 等算法在域内（IFEval）及域外基准上的表现</figcaption></figure>
 <p>由于 APO-zero 在域外综合性能上也拔得头筹，我们在后续所有消融实验中都锁定使用 APO-zero。</p>
-<div class="callout announce" markdown="1">
-<strong>📍 偏好优化同样能够提升推理能力</strong>
+<div class="callout announce"><p><strong>📍 偏好优化同样能够提升推理能力</strong></p>
 <p>如我们的实验结果所示，偏好优化不仅能让模型更有帮助、更符合对齐要求，还能教会模型<strong>更好地推理</strong>。如果你希望快速提升推理模型的表现，不妨尝试构造“强 vs. 弱”偏好对并对不同损失函数做消融实验——你很可能会发现比标准 DPO 显著得多的收益！</p>
 </div>
 <h3 id="偏好优化中最关键的超参数有哪些">偏好优化中最关键的超参数有哪些？</h3>

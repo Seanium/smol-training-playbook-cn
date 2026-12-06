@@ -142,12 +142,12 @@ function processChapterContent(rawBody, assetPrefix, mdEngine) {
   });
 
   function replaceBalanced(input) {
-    const openRe = /<(p|h[1-6]|div)\s+markdown=(?:"1"|'1'|1)([^>]*)>/i;
+    const openRe = /<(p|h[1-6]|div)\b([^>]*?)\s+markdown=(?:"1"|'1'|1)([^>]*)>/i;
     let out = input, guard = 0;
     while (guard++ < 500) {
       const m = openRe.exec(out);
       if (!m) break;
-      const tag = m[1].toLowerCase(), attrs = m[2], startIdx = m.index, contentStart = startIdx + m[0].length;
+      const tag = m[1].toLowerCase(), attrs = m[2] + m[3], startIdx = m.index, contentStart = startIdx + m[0].length;
       const tagTokenRe = new RegExp(`<(\\/?)${tag}\\b[^>]*>`, 'gi');
       tagTokenRe.lastIndex = contentStart;
       let depth = 1, endTagStart = -1, endTagEnd = -1, tm;

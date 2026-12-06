@@ -62,8 +62,7 @@
           <a href="../../post-training-rl/">切换至完整译文版 →</a>
         </div>
       </header>
-      <article class="prose"><div class="callout announce" markdown="1">
-<strong>本节精学导航（AI Infra & 后训练算法视角）</strong>
+      <article class="prose"><div class="callout announce"><p><strong>本节精学导航（AI Infra &amp; 后训练算法视角）</strong></p>
 <p>本章完整覆盖从<strong>离线偏好优化（DPO / APO / ORPO / KTO）</strong>到<strong>在线强化学习（GRPO / RLVR）</strong>与<strong>同策略轻量替代范式（Online DPO / On-Policy Distillation / GOLD）</strong>的全栈理论与工程实践。精学版在保留原著全部 12 张交互实验图表与 1 张核心对照图的基础上，重点展开：</p>
 <ol>
 <li><strong>DPO 与 APO-zero / APO-down 的梯度逐项推导</strong>，从数学上解释“似然同时坍缩（Likelihood Displacement）”现象及锚定正则化的破局机制；</li>
@@ -134,8 +133,7 @@
 <p>\[u_\theta(x, y) \triangleq \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)}\]</p>
 <p>对 $\theta$ 求梯度，立即可得 DPO 的核心更新动力学：</p>
 <p>\[\nabla_\theta \mathcal{L}_{\text{DPO}}(\theta) = -\beta \, \mathbb{E} \Big[ \underbrace{\sigma\big(u_\theta(x, y_r) - u_\theta(x, y_c)\big)}_{\text{错误排序时的自适应放大权重}} \Big( \nabla_\theta \log \pi_\theta(y_c \mid x) - \nabla_\theta \log \pi_\theta(y_r \mid x) \Big) \Big]\]</p>
-<div class="callout algorithm" markdown="1">
-<strong>关键病灶：为什么标准 DPO 会出现“似然同时坍缩（Likelihood Displacement）”？</strong>
+<div class="callout algorithm"><p><strong>关键病灶：为什么标准 DPO 会出现“似然同时坍缩（Likelihood Displacement）”？</strong></p>
 <p>观察 $\mathcal{L}_{\text{DPO}}$ 可以发现，它只约束<strong>差值</strong> $\Delta_\theta = u_\theta(x, y_c) - u_\theta(x, y_r)$ 增大，却<strong>没有约束 $u_\theta(x, y_c)$ 本身必须为正</strong>！
 在词表高达 128k 的 Transformer 中，当 $y_c$ 与 $y_r$ 共享大量前缀或相似语义特征（尤其在长推理链中）时，梯度项 $-\nabla_\theta \log \pi_\theta(y_r \mid x)$ 对共享表征的压制往往强于 $+\nabla_\theta \log \pi_\theta(y_c \mid x)$ 的拉升，最终导致 $\log \pi_\theta(y_c \mid x)$ 与 $\log \pi_\theta(y_r \mid x)$ <strong>双双下降</strong>——只要 $y_r$ 降得比 $y_c$ 更快，DPO 损失依然看似完美收敛，但模型实际生成质量却在退化，把概率质量泄露到了分布外（OOD）序列上。</p>
 </div>
@@ -215,8 +213,7 @@
 <p>在 TRL 的 <code>DPOTrainer</code> 中切换上述损失函数仅需修改一行参数。团队使用 Ai2 <a href="https://huggingface.co/datasets/allenai/tulu-3-pref-personas-instruction-following">Tulu 3 Preference Personas IF</a> 评测 <code>/no_think</code> 模式，并用相同提示词配合 Qwen3-32B / Qwen3-0.6B 生成 <code>/think</code> 偏好对，训练 1 个 epoch 后同时评估域内（IFEval）与域外（AIME25 等）表现：</p>
 <figure class="book-figure plotly-embed"><iframe src="../../embeds/e59_d3-po-loss-ablations.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>偏好优化损失函数消融对比：DPO、APO-zero 与 APO-down 等算法在域内（IFEval）与域外基准上的表现</figcaption></figure>
 <p>实验结果极具说服力：<strong>APO-zero 在 IFEval 上相比 SFT 检查点暴涨 15–20 个百分点，且在域外综合推理基准上也全面胜出</strong>——这精准印证了前文理论：由于偏好数据来自远强于 SmolLM3-3B 的 Qwen3-32B，APO-zero 对 $y_c$ 的显式正向锚定避免了 DPO 的似然坍缩，连带强化了长推理能力。</p>
-<div class="callout takeaway" markdown="1">
-<strong>工程 Takeaways：偏好优化也是极高性价比的推理增强器</strong>
+<div class="callout takeaway"><p><strong>工程 Takeaways：偏好优化也是极高性价比的推理增强器</strong></p>
 <p>不要把偏好优化局限于“礼貌度 / 格式对齐”。基于强模型合成的带推理轨迹“强 vs. 弱”偏好对，配合 APO-zero 损失，能够在不启动昂贵 RL 基础设施的前提下，同步大幅拉升指令遵循与数学推理能力。</p>
 </div>
 <details class="problem-details"><summary>深度自测：为什么 APO-zero 适合强模型合成数据，而 APO-down 适合弱标注数据？</summary><div class="details-body"><p><strong>推导与直觉解析：</strong></p>
@@ -238,8 +235,7 @@
 <h3 id="2-beta-参数消融与数学机制辨析">2. $\beta$ 参数消融与数学机制辨析</h3>
 <p>团队对 $\beta \in [0.01, 0.99]$ 进行了系统扫描：</p>
 <figure class="book-figure plotly-embed"><iframe src="../../embeds/e61_d3-po-beta-ablation.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>偏好优化 β 参数消融实验：0.01 至 0.99 取值对双推理模式下游性能的影响</figcaption></figure>
-<div class="callout algorithm" markdown="1">
-<strong>$\beta$ 作用的精确数学解析（结合原著实验观察）</strong>
+<div class="callout algorithm"><p><strong>$\beta$ 作用的精确数学解析（结合原著实验观察）</strong></p>
 <p>回顾 APO-zero 的梯度：
 \[\nabla_\theta \mathcal{L}_{\text{APO-zero}} = -\beta \Big[\sigma'(u_c) \nabla_\theta \log \pi_\theta(y_c) - \sigma'(u_r) \nabla_\theta \log \pi_\theta(y_r)\Big], \quad u = \beta \log \frac{\pi_\theta}{\pi_{\text{ref}}}\]
 在训练初期，$\pi_\theta \approx \pi_{\text{ref}}$，故 $u_c \approx u_r \approx 0$ 且 $\sigma'(0) = 0.25$。此时<strong>有效梯度步长正比于 $\beta \cdot \text{LR}$</strong>：</p>
@@ -280,8 +276,7 @@
 <p>传统 PPO 需要维护一个与策略模型同规模的 <strong>Critic（价值网络 $V_\phi$）</strong> 来估计状态价值并计算 GAE 优势函数，这在分布式训练中带来了接近翻倍的参数、梯度与 AdamW 优化器状态显存开销，且 Critic 在长稀疏奖励推理任务上极难准确收敛。</p>
 <p><strong>GRPO（Group Relative Policy Optimization）</strong>彻底移除了 Critic 网络：对每个提示词 $q$，用旧策略 $\pi_{\theta_{\text{old}}}$ 采样一组共 $G$ 条完整输出 $\{o_1, o_2, \dots, o_G\}$，由验证器分别打分得到 $\{r_1, r_2, \dots, r_G\}$，并以<strong>组内统计量作为基线</strong>计算每条轨迹的归一化相对优势（Group-Relative Advantage）：</p>
 <p>\[\hat{A}_{i,t} = \frac{r_i - \operatorname{mean}(\{r_1, \dots, r_G\})}{\operatorname{std}(\{r_1, \dots, r_G\}) + \epsilon_{\text{norm}}}\]</p>
-<div class="callout algorithm" markdown="1">
-<strong>GRPO 完整目标函数（重要性采样 + 裁剪 + 低方差非负 KL 惩罚）</strong>
+<div class="callout algorithm"><p><strong>GRPO 完整目标函数（重要性采样 + 裁剪 + 低方差非负 KL 惩罚）</strong></p>
 <p>\[\mathcal{J}_{\text{GRPO}}(\theta) = \mathbb{E}_{q \sim \mathcal{D},\, \{o_i\}_{i=1}^G \sim \pi_{\theta_{\text{old}}}(\cdot|q)} \left[ \frac{1}{G} \sum_{i=1}^G \frac{1}{|o_i|} \sum_{t=1}^{|o_i|} \Big( \min\big(\rho_{i,t} \hat{A}_{i,t},\; \operatorname{clip}(\rho_{i,t}, 1-\epsilon, 1+\epsilon) \hat{A}_{i,t}\big) - \beta \, \mathbb{D}_{\text{KL}}(\pi_\theta \,\|\, \pi_{\text{ref}}) \Big) \right]\]</p>
 <p>其中三大核心组件各司其职：</p>
 <ol>
@@ -353,8 +348,7 @@ R_{\text{length}}(y) = \begin{cases}
 <figure class="book-figure plotly-embed"><iframe src="../../embeds/e68_d3-rl-token-comparison.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>第 400 步检查点在不同超长惩罚阈值下的输出 Token 长度分布对比（与初始策略对照）</figcaption></figure>
 <p>在 <strong>2.5k–3k</strong> 的最佳长度惩罚窗口下，GRPO 在 AIME 2025 上相比离线 APO <strong>成绩几乎翻倍</strong>：</p>
 <figure class="book-figure plotly-embed"><iframe src="../../embeds/e69_d3-rl-aime25-comparisons.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>AIME 2025 上离线偏好优化（APO）与在线强化学习（GRPO）性能对比</figcaption></figure>
-<div class="callout takeaway" markdown="1">
-<strong>架构级反思：为何前沿团队开始拆分 Instruct 与 Thinking 模型？</strong>
+<div class="callout takeaway"><p><strong>架构级反思：为何前沿团队开始拆分 Instruct 与 Thinking 模型？</strong></p>
 <p>团队尝试对 <code>/no_think</code> 与 <code>/think</code> 实施联合 RL 训练时发现：两种模式需要差异悬殊的长度惩罚（如 2.5k vs. 16k+），在共享参数的 Transformer 上，两条梯度方向（“压缩精炼” vs. “深度展开”）相互拉扯引发严重训练震荡。这也直接呼应了工业界的新架构风向——例如 Qwen 团队后期将 <a href="https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507">Qwen3-4B-Instruct-2507</a> 与 <a href="https://huggingface.co/Qwen/Qwen3-4B-Thinking-2507">Qwen3-4B-Thinking-2507</a> 解耦为独立权重发布，彻底消除双模式 RL 的目标冲突。</p>
 </div>
 <h2 id="超越完整-rl在线-dpo-与同策略蒸馏on-policy-distillation">超越完整 RL：在线 DPO 与同策略蒸馏（On-Policy Distillation）</h2>
@@ -364,8 +358,7 @@ R_{\text{length}}(y) = \begin{cases}
 <li><strong>同策略蒸馏（On-Policy Distillation，GKD）</strong>[@gkd]：学生策略每步自己采样一条轨迹 $y \sim \pi_{\theta}(\cdot \mid x)$，直接最小化学生与强教师在这条同策略轨迹上的<strong>反向 KL 散度（Reverse KL）</strong>：</li>
 </ol>
 <p>\[\mathcal{L}_{\text{OPD}}(\theta) = \mathbb{E}_{x \sim \mathcal{D},\, y \sim \pi_\theta(\cdot|x)} \left[ \sum_{t=1}^{|y|} D_{\text{KL}}\Big(\pi_\theta(\cdot \mid x, y_{<t}) \,\Big\|\, \pi_{\text{teacher}}(\cdot \mid x, y_{<t})\Big) \right]\]</p>
-<div class="callout algorithm" markdown="1">
-<strong>信息论视角：为什么同策略蒸馏能用 1/10 的 GPU 小时碾压 GRPO？</strong>
+<div class="callout algorithm"><p><strong>信息论视角：为什么同策略蒸馏能用 1/10 的 GPU 小时碾压 GRPO？</strong></p>
 <ul>
 <li><strong>监督信号密度差出数量级</strong>：GRPO 对一条长达 4,000 token 的数学推理链，只在末尾拿到 <strong>1 个标量验证奖励</strong>（$O(1)$ 信息量），需要每题采样 $G=8\sim 64$ 条 rollout 靠蒙特卡洛方差缓慢归因；而同策略蒸馏只需采样 <strong>1 条 rollout</strong>，教师模型单次前向就能在每个位置 $t$ 上给出覆盖全词表 $|V|$ 的稠密概率分布指导（$O(T \cdot |V|)$ 信息量）！</li>
 <li><strong>反向 KL 的锁峰特性（Mode-Seeking）</strong>：相比离策略 SFT 蒸馏（前向 KL，强迫小容量学生硬吞自己学不会的所有教师模式导致概率摊薄），同策略反向 KL 只在<strong>学生自己走到哪一步</strong>时，由教师即时纠正“你当前状态下最该选哪个 token”，完美契合中小模型（<code>&lt;30B</code>）的容量边界。</li>
