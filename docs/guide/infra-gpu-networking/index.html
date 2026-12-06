@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>基础设施（上）：GPU 内部微架构、Profiling 与节点高速互联 · 交互精学版 · Smol Training Playbook</title>
+  <meta name="description" content="SM/HBM/Roofline、Nsight Compute、NVLink/PCIe 拓扑与 EFA/NCCL 集合通信" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Smol Training Playbook<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../infra-gpu-networking/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">原版 Space ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/smol-training-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">战略与消融基线</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>总览与训练指南针</span></a>
+<a class="nav-link" href="../small-ablations/"><span class="nav-part">P1</span><span>从小规模消融出发</span></a>
+<div class="sidebar-group-title">模型架构与数据</div>
+<a class="nav-link" href="../architecture-design/"><span class="nav-part">P2</span><span>架构设计 I：注意力与位置</span></a>
+<a class="nav-link" href="../architecture-tok-opt/"><span class="nav-part">P3</span><span>架构设计 II：分词与优化器</span></a>
+<a class="nav-link" href="../data-curation/"><span class="nav-part">P4</span><span>预训练数据策展艺术</span></a>
+<div class="sidebar-group-title">预训练与后训练</div>
+<a class="nav-link" href="../training-marathon/"><span class="nav-part">P5</span><span>预训练马拉松与排障</span></a>
+<a class="nav-link" href="../post-training-sft/"><span class="nav-part">P6</span><span>后训练 I：评测与 SFT</span></a>
+<a class="nav-link" href="../post-training-rl/"><span class="nav-part">P7</span><span>后训练 II：偏好优化与 RL</span></a>
+<div class="sidebar-group-title">集群基础设施与总结</div>
+<a class="nav-link active" href="../infra-gpu-networking/"><span class="nav-part">P8</span><span>基础设施 I：GPU 与网络</span></a>
+<a class="nav-link" href="../infra-resilience-throughput/"><span class="nav-part">P9</span><span>基础设施 II：存储与容错</span></a>
+<a class="nav-link" href="../conclusion-references/"><span class="nav-part">P10</span><span>总结与参考文献</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 8 · 交互精学版</div>
+        <h1 class="chapter-title">基础设施（上）：GPU 内部微架构、Profiling 与节点高速互联</h1>
+        <p class="chapter-subtitle">SM/HBM/Roofline、Nsight Compute、NVLink/PCIe 拓扑与 EFA/NCCL 集合通信</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">Hugging Face SmolLM 团队 ↗</a></span>
+          <span>·</span>
+          <a href="../../infra-gpu-networking/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">1. GPU 微架构与 Roofline</div>
+    <p>拆解 H100 SXM5 的 132 SM、Tensor Core 稠密/稀疏算力差异、显存金字塔与 Roofline 脊点公式推导，建立从裸算子 TFLOPs 到端到端 MFU 的量化直觉。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">2. 节点内 PCIe 与 NVLink 拓扑</div>
+    <p>通过 <code>lstopo</code> 与 <code>nvbandwidth</code> 定位 AWS P5 两跳 PCIe 瓶颈（15.75 GB/s vs 63.02 GB/s），量化对比 SHM、EFA GDRDMA 与 NVLink 4.0（786 GB/s）百倍带宽差距。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">3. NCCL 集合通信数学模型</div>
+    <p>系统推导 Ring / Tree / NVLS（SHARP）All-Reduce 与 All-to-All 的 $\alpha\text{-}\beta$ 耗时模型与 <code>busbw</code> 换算，解释跨节点 320 GB/s 稳态与 All-to-All 断崖下跌的物理成因。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">4. 生产集群互联排障清单</div>
+    <p>覆盖通信库版本、NUMA 亲和性（距离 10 vs 32）、Fat-Tree 物理摆放跳数、EFA 环境变量与 Docker/Enroot 容器底层权限配置。</p>
+  </div>
+</div>
+<p>在大模型训练工程中，基础设施往往在顺风时隐身、在撞墙时致命。Hugging Face 团队在 384 张 H100 上历时近一个月训练 SmolLM3（11T tokens）期间，深度直面了算力利用率、节点内/跨节点互联、存储与故障恢复等全栈挑战。本精学指南将在完整覆盖原章所有知识点、基准数据与交互图表的基础上，<strong>补全原书跳过的 Roofline 算术强度推导、PCIe/NVLink/EFA 拓扑瓶颈分析，以及 NCCL Ring / Tree / NVLS / All-to-All 带宽与延迟数学模型</strong>，帮助你建立从 GPU 硅片到多机胖树网络的完整系统工程视角。</p>
+<hr>
+<h2 id="gpu-内部剖析微架构算力与显存层级">GPU 内部剖析：微架构、算力与显存层级</h2>
+<p>GPU 是面向<strong>高吞吐量（Throughput-Oriented）</strong>设计的并行处理器。在最高层面上，GPU 的一切执行均可归结为两个子系统的博弈：</p>
+<ol>
+<li><strong>计算流水线（Compute Pipelines）</strong>：SM 内的 CUDA Core 与 Tensor Core 如何消耗数据并产出 FLOPs；</li>
+<li><strong>显存层级（Memory Hierarchy）</strong>：数据如何跨越 HBM3 → L2 → L1/SMEM → Register 四级存储到达计算单元。</li>
+</ol>
+<h3 id="计算单元warp-调度与数值精度算力">计算单元、Warp 调度与数值精度算力</h3>
+<p>以 SmolLM3 训练集群所用的 <strong>NVIDIA H100 SXM5（80GB HBM3）</strong> 为例，其核心微架构参数如下：</p>
+<ul>
+<li><strong>132 个流多处理器（SM）</strong>：每个 SM 内部包含 128 个 FP32 CUDA Core、4 个第四代 Tensor Core 与 4 个 Warp 调度器（Warp Scheduler）。</li>
+<li><strong>SIMT 执行模型与延迟隐藏</strong>：每 32 个线程构成一个 <strong>Warp</strong>，步调一致地执行同一条指令<button type="button" class="fn-ref" id="fnref-1" data-fn="1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> Warp 命名源自纺织业中的“经线”（Lindholm et al., 2008）。同类概念在 WebGPU 中称 subgroup、DirectX 中称 wave、Metal 中称 simdgroup。</span>。当某个 Warp 因发起 HBM 访存（典型延迟 ~400–600 时钟周期）而停顿时，Warp 调度器在零上下文切换开销下立刻切换至其他就绪 Warp 执行 Tensor Core 矩阵乘加（MMA，典型延迟 ~16–32 周期）。</li>
+<li><strong>Little's Law（利特尔法则）视角</strong>：为完全隐藏 HBM3 访存延迟并打满 3.35 TB/s 带宽，芯片在途（In-Flight）访存请求总量必须满足：
+\[\text{In-Flight Bytes} \ge B_{\text{HBM}} \times L_{\text{HBM}} \approx 3.35\text{ TB/s} \times 300\text{ ns} \approx 1.0\text{ MB}\]
+这要求每个 SM 维持足够高的 <strong>Warp Occupancy（活跃线程束占用率）</strong> 与寄存器/SMEM 并发指令流。</li>
+</ul>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e71_gpu-sm-architecture.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>单个 GPU 内的多个流多处理器（SM）架构示意图</figcaption></figure>
+<p><strong>历代 NVIDIA 数据中心 GPU 理论峰值算力（TFLOPs）</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>精度 / GPU 型号</th>
+<th>A100</th>
+<th>H100</th>
+<th>H200</th>
+<th>B100</th>
+<th>B200</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>FP64</strong></td>
+<td>9.7</td>
+<td>34</td>
+<td>34</td>
+<td>40</td>
+<td>40</td>
+</tr>
+<tr>
+<td><strong>FP32</strong></td>
+<td>19.5</td>
+<td>67</td>
+<td>67</td>
+<td>80</td>
+<td>80</td>
+</tr>
+<tr>
+<td><strong>FP16/BF16</strong></td>
+<td>312</td>
+<td>990</td>
+<td>990</td>
+<td>1,750</td>
+<td>2,250</td>
+</tr>
+<tr>
+<td><strong>FP8</strong></td>
+<td>-</td>
+<td>3,960*</td>
+<td>3,960*</td>
+<td>4,500</td>
+<td>5,000</td>
+</tr>
+<tr>
+<td><strong>FP4</strong></td>
+<td>-</td>
+<td>-</td>
+<td>-</td>
+<td>9,000</td>
+<td>10,000</td>
+</tr>
+</tbody>
+</table></div>
+<p><em>数据来源：NVIDIA、SemiAnalysis。注：标注 <code>*</code> 的 H100/H200 FP8 3,960 TFLOPs 为启用 2:4 结构化稀疏时的理论峰值；常规<strong>稠密（Dense）</strong> FP8 理论峰值为一半，即 <strong>1,979 TFLOPs</strong>（同理 TF32 稀疏峰值 989 TFLOPs，稠密峰值 ~495 TFLOPs；FP64 Tensor Core 峰值为 67 TFLOPs，非 TC 标量 FP64 为 34 TFLOPs）。</em></p>
+<h4>真实 GEMM 基准测试与 MFU 拆解</h4>
+<p>使用 <a href="https://newsletter.semianalysis.com/p/mi300x-vs-h100-vs-h200-benchmark-part-1-training#general-matrix-multiply-gemm-performance">SemiAnalysis GEMM 基准测试</a>（采用 Llama 70B 真实训练矩阵形状），H100 80GB 实测算力如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>矩阵形状 $(M, N, K)$</th>
+<th>FP64 <code>torch.matmul</code></th>
+<th>FP32 (TF32) <code>torch.matmul</code></th>
+<th>FP16 <code>torch.matmul</code></th>
+<th>BF16 <code>torch.matmul</code></th>
+<th>FP8 <code>TE.Linear</code> (<code>autocast, bias=False</code>)</th>
+<th>FP8 <code>torch._scaled_mm</code> (<code>e5m2/e4m3fn</code>)</th>
+<th>FP8 <code>torch._scaled_mm</code> (<code>e4m3</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>(16384, 8192, 1280)</code></td>
+<td>51.5 TFLOPs</td>
+<td>364.5 TFLOPs</td>
+<td>686.5 TFLOPs</td>
+<td>714.5 TFLOPs</td>
+<td>837.6 TFLOPs</td>
+<td>1226.7 TFLOPs</td>
+<td>1209.7 TFLOPs</td>
+</tr>
+<tr>
+<td><code>(16384, 1024, 8192)</code></td>
+<td>56.1 TFLOPs</td>
+<td>396.1 TFLOPs</td>
+<td>720.0 TFLOPs</td>
+<td>757.7 TFLOPs</td>
+<td>547.3 TFLOPs</td>
+<td>1366.2 TFLOPs</td>
+<td>1329.7 TFLOPs</td>
+</tr>
+<tr>
+<td><code>(16384, 8192, 7168)</code></td>
+<td>49.5 TFLOPs</td>
+<td>356.5 TFLOPs</td>
+<td>727.1 TFLOPs</td>
+<td>752.9 TFLOPs</td>
+<td>1120.8 TFLOPs</td>
+<td>1464.6 TFLOPs</td>
+<td>1456.6 TFLOPs</td>
+</tr>
+<tr>
+<td><code>(16384, 3584, 8192)</code></td>
+<td>51.0 TFLOPs</td>
+<td>373.3 TFLOPs</td>
+<td>732.2 TFLOPs</td>
+<td>733.0 TFLOPs</td>
+<td>952.9 TFLOPs</td>
+<td>1445.7 TFLOPs</td>
+<td>1370.3 TFLOPs</td>
+</tr>
+<tr>
+<td><code>(8192, 8192, 8192)</code></td>
+<td>51.4 TFLOPs</td>
+<td>372.7 TFLOPs</td>
+<td>724.9 TFLOPs</td>
+<td>729.4 TFLOPs</td>
+<td>1029.1 TFLOPs</td>
+<td>1404.4 TFLOPs</td>
+<td>1397.5 TFLOPs</td>
+</tr>
+</tbody>
+</table></div>
+<div class="algorithm"><p><strong>数学拆解：从裸算子利用率到端到端 MFU</strong></p>
+<ol>
+<li><strong>核函数上限（Kernel-Level Ceiling）</strong>：
+<ul>
+<li><strong>FP64 TC</strong>：49–56 TFLOPs，达理论峰值 67 TFLOPs 的 <strong>74%–84%</strong>；</li>
+<li><strong>TF32 稠密</strong>：356–396 TFLOPs，达稠密峰值 ~495 TFLOPs 的 <strong>72%–80%</strong>；</li>
+<li><strong>BF16 稠密</strong>：714–758 TFLOPs，达理论峰值 990 TFLOPs 的 <strong>72%–77%</strong>；</li>
+<li><strong>FP8 稠密</strong>：<code>torch._scaled_mm</code> 达到 1,210–1,465 TFLOPs——对照表中的稀疏规格 3,960 TFLOPs 看似只有 31%–37%，但对照真实稠密上限 1,979 TFLOPs 实则高达 <strong>61%–74%</strong>！剩余损失主要源自两方面：① FP8 下计算吞吐翻倍使算术强度脊点翻倍，小 $N$/$K$ 形状更易触及访存与量化缩放（Scaling Factor）开销；② 不同 API 实现差异巨大（如 <code>(16384, 1024, 8192)</code> 下 <code>TE.Linear</code> 仅 547.3 TFLOPs，而 <code>torch._scaled_mm</code> 达 1,366.2 TFLOPs，相差 <strong>2.5 倍</strong>）。</li>
+</ul>
+</li>
+<li><strong>端到端 MFU 公式</strong>：
+对于参数量为 $N$、层数为 $L$、序列长度为 $S$、隐藏维度为 $d$ 的稠密 Transformer，前向 + 反向单 token 有效浮点计算量约为 $6N + 12 L S d$（若忽略注意力二次项则近似 $6N$）：
+\[\text{MFU} = \frac{\text{Tokens/s} \times (6N + 12LSd)}{N_{\text{GPU}} \times P_{\text{peak, dense}}}\]
+业界标杆对比：<strong>Llama 3 405B 达 38%–41%</strong>，<strong>SmolLM3 达 ~30%</strong>，<strong>DeepSeek-V3（MoE 通信受限）达 ~20%–30%</strong>。若以 H100 BF16 核函数上限（~77%）为分母，端到端训练实际已发挥出裸 GEMM 能力的 <strong>50%–55%</strong>，其余损耗由非矩阵算子（LayerNorm/Softmax/RoPE）、重计算（Activation Checkpointing）以及跨节点通信共同瓜分。</li>
+</ol>
+</div>
+<div class="takeaway"><p><strong>🔧 警惕静默回退：Compute Capability（CC）与核函数分派</strong></p>
+<p>GPU 的计算能力版本（H100 为 <code>sm_90</code>）决定了可调用的 PTX 指令集（如 Hopper 专属的 WGMMA 与 TMA 异步拷贝指令）。团队在实战中曾发现 PyTorch 在 H100 上静默调用了为 Turing 架构编译的 <code>sm_75</code> CUTLASS 核函数，导致吞吐从 720 TFLOPs 骤降至 500 TFLOPs。排障时务必执行 <code>nvidia-smi --query-gpu=compute_cap</code> 确认硬件版本，并通过 Nsight Compute / PyTorch Profiler 检查实际启动的核函数前缀（如 <code>sm90_xmma_gemm_..._cublas</code>）。</p>
+</div>
+<hr>
+<h3 id="gpu-显存层级与-nsight-compute-剖析">GPU 显存层级与 Nsight Compute 剖析</h3>
+<p>现代 GPU 依据 <strong>SRAM（极快、面积大、昂贵）vs. DRAM（高密、廉价、较慢）</strong> 的物理约束，构建了四级显存金字塔：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>存储层级</th>
+<th>物理介质</th>
+<th>作用域</th>
+<th>H100 (SXM5) 容量</th>
+<th>估算带宽</th>
+<th>编程可控性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>寄存器 (RMEM)</strong></td>
+<td>SRAM</td>
+<td>线程私有</td>
+<td>256 KB / SM (65,536 × 32-bit)</td>
+<td>~100 TB/s / SM</td>
+<td>编译器自动分配</td>
+</tr>
+<tr>
+<td><strong>L1 缓存 / 共享内存 (SMEM)</strong></td>
+<td>SRAM</td>
+<td>SM 私有（共享物理池）</td>
+<td>256 KB / SM</td>
+<td>~31 TB/s / SM</td>
+<td>L1 硬件管理 / SMEM 显式编程</td>
+</tr>
+<tr>
+<td><strong>L2 缓存</strong></td>
+<td>SRAM</td>
+<td>全 GPU 所有 SM 共享</td>
+<td>50 MB</td>
+<td>~13 TB/s</td>
+<td>硬件缓存（支持 L2 驻留提示）</td>
+</tr>
+<tr>
+<td><strong>HBM3 全局显存</strong></td>
+<td>3D 堆叠 DRAM</td>
+<td>全 GPU 设备显存</td>
+<td>80 GB</td>
+<td>3.35 TB/s 理论 / ~3.0 TB/s 实测</td>
+<td>主显存地址空间</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/images/image_2881384e-bcac-801d-9f3d-c875181b9dd1.png" alt="H100（SXM5）GPU 显存层级架构示意图（来源：Aleksa Gordić《Inside NVIDIA GPUs》）" loading="lazy" /><figcaption>H100（SXM5）GPU 显存层级架构示意图（来源：Aleksa Gordić《Inside NVIDIA GPUs》）</figcaption></figure>
+<p>要看清任意核函数在这四级存储中的真实流量瓶颈，可使用 <strong>NVIDIA Nsight Compute</strong> 生成 Memory Chart：</p>
+<pre><code class="hljs language-bash">ncu --<span class="hljs-built_in">set</span> full --kernel-name <span class="hljs-string">&quot;your_kernel_name&quot;</span> --launch-skip 0 --launch-count 1 python your_script.py
+</code></pre>
+<figure class="book-figure"><img src="../../assets/images/image_2881384e-bcac-80d6-84fe-d705cb1eae0a.png" alt="H100 上执行 FP64 矩阵乘法时，数据在 GPU 显存层级中流动的 Nsight Compute Memory Chart" loading="lazy" /><figcaption>H100 上执行 FP64 矩阵乘法时，数据在 GPU 显存层级中流动的 Nsight Compute Memory Chart</figcaption></figure>
+<p>Memory Chart 的四个核心诊断维度：</p>
+<ul>
+<li><strong>红/橙色饱和连线</strong>：直接暴露带宽卡点；</li>
+<li><strong>L1/TEX 与 L2 命中率</strong>：量化时间/空间局部性与缓存复用质量；</li>
+<li><strong>逻辑单元（绿）→ 物理单元（蓝）映射</strong>：判断是否存在非合并访存（Uncoalesced Access）或 Bank Conflict；</li>
+<li><strong>内部端口利用率</strong>：识别“总带宽看似不满、但共享数据端口已饱和”的隐蔽瓶颈。</li>
+</ul>
+<h4>HBM3 带宽实测验证（NVBandwidth）</h4>
+<p>使用开源工具 <a href="https://github.com/NVIDIA/nvbandwidth">NVBandwidth</a> 的 <code>device_local_copy</code>（底层调用 <code>cuMemcpyAsync</code> 执行显存内拷）检验单卡 HBM3 带宽：</p>
+<pre><code class="hljs language-bash">$ ./nvbandwidth -t device_local_copy -b 2048
+memcpy <span class="hljs-built_in">local</span> GPU(column) bandwidth (GB/s)
+           0         1         2         3         4         5         6         7
+ 0   1519.07   1518.93   1519.07   1519.60   1519.13   1518.86   1519.13   1519.33
+</code></pre>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e72_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>实测 H100 本地显存（HBM3）带宽曲线</figcaption></figure>
+<p><strong>曲线物理含义</strong>：</p>
+<ul>
+<li><strong>小消息（&lt; 1 MB）</strong>：处于<strong>延迟受限区</strong>，拷贝引擎启动开销占主导；</li>
+<li><strong>大消息（$\ge$ 1 MB）</strong>：单向拷贝速率饱和在 ~1,519 GB/s。由于本地拷贝同时消耗一次 HBM 读与一次 HBM 写，双向总显存流量为 $1,519 \times 2 \approx 3.04\text{ TB/s}$，达到 HBM3 3.35 TB/s 理论值的 <strong>90.7%</strong>。</li>
+</ul>
+<hr>
+<h3 id="roofline-性能模型算术强度与算子融合推导">Roofline 性能模型：算术强度与算子融合推导</h3>
+<p><strong>Roofline 模型</strong>用两条硬件物理边界刻画任何核函数的性能天花板：</p>
+<p>\[P(I) = \min\!\left(P_{\text{peak}},\; I \cdot B_{\text{HBM}}\right)\]</p>
+<p>其中横轴为<strong>算术强度（Arithmetic Intensity）</strong> $I = \frac{\text{FLOPs}}{\text{Bytes}}$，两条边界的交点称为<strong>脊点（Ridge Point）</strong>：</p>
+<p>\[I_{\text{ridge}} = \frac{P_{\text{peak}}}{B_{\text{HBM}}}\]</p>
+<figure class="book-figure"><img src="../../assets/images/image_2881384e-bcac-80ed-9bdf-c077977d77b8.png" alt="展示核函数性能边界的 Roofline 性能模型图（来源：NVIDIA Nsight Compute Profiling Guide）" loading="lazy" /><figcaption>展示核函数性能边界的 Roofline 性能模型图（来源：NVIDIA Nsight Compute Profiling Guide）</figcaption></figure>
+<div class="algorithm"><p><strong>完整推导：H100 SXM5 各精度脊点与典型 LLM 算子落点</strong></p>
+<p>以 H100 HBM3 理论带宽 $B_{\text{HBM}} = 3.35\text{ TB/s}$（若按实测 $3.0\text{ TB/s}$ 算则脊点再高 11%）计算各精度的临界算术强度：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>精度模式</th>
+<th>稠密峰值 $P_{\text{peak}}$</th>
+<th>脊点 $I_{\text{ridge}} = P_{\text{peak}} / B_{\text{HBM}}$</th>
+<th>物理意义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>FP64 Tensor Core</strong></td>
+<td>67 TFLOPs</td>
+<td><strong>20.0 FLOPs/Byte</strong></td>
+<td>极易进入计算受限区</td>
+</tr>
+<tr>
+<td><strong>TF32 稠密</strong></td>
+<td>495 TFLOPs</td>
+<td><strong>147.8 FLOPs/Byte</strong></td>
+<td>中等算术强度即可打满</td>
+</tr>
+<tr>
+<td><strong>BF16/FP16 稠密</strong></td>
+<td>990 TFLOPs</td>
+<td><strong>295.5 FLOPs/Byte</strong></td>
+<td>需每搬运 1 字节完成近 300 次浮点运算</td>
+</tr>
+<tr>
+<td><strong>FP8 稠密</strong></td>
+<td>1,979 TFLOPs</td>
+<td><strong>590.7 FLOPs/Byte</strong></td>
+<td>门槛翻倍！中小矩阵极易滑落回访存受限区</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>1. 矩阵乘法 GEMM $(M, K) \times (K, N) \to (M, N)$ 的算术强度</strong>（单元素占 $b$ 字节）：
+\[I_{\text{GEMM}}(M, N, K) = \frac{2MNK}{b(MK + KN + MN)} = \frac{2}{b\left(\frac{1}{N} + \frac{1}{M} + \frac{1}{K}\right)}\]</p>
+<ul>
+<li><strong>训练大矩阵（Prefill / Training）</strong>：取上表 Llama 70B 形状 <code>(16384, 1024, 8192)</code>、BF16 ($b=2$)，代入得：
+\[I = \frac{2}{2\left(\frac{1}{1024} + \frac{1}{16384} + \frac{1}{8192}\right)} = \frac{1}{0.00116} \approx 862\text{ FLOPs/Byte} \gg 295.5\]
+远高于 BF16 脊点，牢牢处于<strong>计算受限区</strong>（实测 757.7 TFLOPs）。</li>
+<li><strong>推理逐 Token 解码（Decode, Batch $M=16$, $N=K=8192$）</strong>：
+\[I \approx \frac{2M}{b} = \frac{32}{2} = 16\text{ FLOPs/Byte} \ll 295.5\]
+算力利用率理论上限被锁死在 $16 / 295.5 \approx 5.4\%$，陷入严重<strong>访存受限区</strong>。</li>
+</ul>
+<p><strong>2. 逐元素算子与 Standard Attention vs. Flash Attention</strong></p>
+<ul>
+<li><strong>逐元素融合收益</strong>：如 Horace He 指出，对于 $y = x^2$ 与 $y = x^4$，其访存均为读 $x$ + 写 $y$（$2b$ 字节），$I$ 仅在 $0.25\text{–}1.0\text{ FLOPs/Byte}$ 量级，计算耗时相对于 HBM 访存近乎为零。将激活函数、残差加、LayerNorm 融合进同一核函数（Operator Fusion），可让中间值驻留在寄存器/SMEM，直接砍掉多余 HBM 往返。</li>
+<li><strong>Standard Attention 的 HBM 读写爆炸</strong>：对于单头序列长 $N$、头维 $d$，标准实现必须将 $N \times N$ 矩阵 $S = QK^\top$ 与 $P = \text{softmax}(S)$ 反复落地 HBM，总访存量达 $\Theta(Nd + N^2)$；其中 Softmax 的算术强度仅约 $I \approx \frac{5N^2}{2b N^2} \approx 1.25\text{ FLOPs/Byte}$，把整个注意力层拖入深度的访存瓶颈。</li>
+<li><strong>Flash Attention 的分块驻留优化</strong>：按 SRAM 容量 $M_{\text{SRAM}}$ 对 $Q, K, V$ 分块加载（Tiling），利用 Online Softmax 统计量 $(m_i, \ell_i)$ 在片上 SRAM 内一站式完成 $QK^\top \to \text{softmax} \to PV$，中间 $N \times N$ 分数绝不写入 HBM。HBM 访存复杂度从 $O(N^2)$ 降至 $O\!\left(\frac{N^2 d^2}{M_{\text{SRAM}}}\right)$（且显存占用降至 $O(N)$），实测实现 <strong>2–4 倍</strong>端到端加速。</li>
+</ul>
+</div>
+<details class="problem-details"><summary>自测思考题：为什么 FP8 矩阵乘在 B200 上比 H100 更容易遇到访存瓶颈？</summary><div class="details-body"><p>比较脊点 $I_{\text{ridge}} = P_{\text{peak}} / B_{\text{HBM}}$：</p>
+<ul>
+<li>H100 SXM5 FP8 稠密峰值约 1,979 TFLOPs，HBM3 带宽 3.35 TB/s → $I_{\text{ridge}} \approx 591\text{ FLOPs/Byte}$。</li>
+<li>B200 FP8 稠密峰值约 4,500–5,000 TFLOPs（按规格表），HBM3e 带宽约 8.0 TB/s → $I_{\text{ridge}} \approx 563\text{–}625\text{ FLOPs/Byte}$（FP4 下则翻倍至 ~1,250 FLOPs/Byte！）。
+当数值精度从 BF16 降到 FP8 再降到 FP4 时，虽然单元素字节数 $b$ 减半使 GEMM 的算术强度 $I_{\text{GEMM}} \propto 1/b$ 同步翻倍，但<strong>非 GEMM 算子（Softmax、LayerNorm、量化/反量化 Scale 计算）以及小 Batch/短序列 GEMM 的算术强度并未按比例翻倍</strong>，因此低精度时代算子融合与 Warp 级异步预取（TMA）变得更加不可或缺。</li>
+</ul>
+</div></details>
+<hr>
+<h2 id="gpu-外部互联pcienvlink-与多机网络拓扑">GPU 外部互联：PCIe、NVLink 与多机网络拓扑</h2>
+<p>跳出单卡芯片，GPU 通过四条关键外部链路与世界交互：<strong>CPU–GPU（PCIe）</strong>、<strong>节点内 GPU–GPU（SHM / EFA / NVLink）</strong>、<strong>跨节点 GPU–GPU（EFA / RoCE / IB）</strong> 以及 <strong>GPU–存储（下一章详解）</strong>。</p>
+<p>下图总览了 AWS P5（<code>p5.48xlarge</code>）实例上的核心组件与数据通路：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e73_aws-bandwidth-bottleneck.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>AWS P5 实例架构中的关键组件与通信链路简化示意图</figcaption></figure>
+<h3 id="cpu-到-gpu-通信与-pcie-拓扑瓶颈分析">CPU 到 GPU 通信与 PCIe 拓扑瓶颈分析</h3>
+<p>通过 <code>lstopo -v</code> 与 <code>lstopo --whole-system</code> 可完整导出 AWS P5 节点的物理总线拓扑：</p>
+<pre><code class="hljs language-text">$ lstopo -v
+HostBridge L#1 (buses=0000:[44-54])
+    PCIBridge L#2 (busid=0000:44:00.0 ... link=15.75GB/s ...)
+        PCIBridge L#3 (busid=0000:45:00.0 ... link=15.75GB/s ...)
+            PCIBridge L#12 (busid=0000:46:01.4 ... link=63.02GB/s ...)
+                PCI L#11 (busid=0000:53:00.0 ... link=63.02GB/s ...) -&gt; NVIDIA H100 80GB HBM3 (&quot;cuda0&quot;)
+</code></pre>
+<figure class="book-figure"><img src="../../assets/images/lstopo_29c1384e-bcac-80c9-9715-cbfe9e73d86b.jpg" alt="使用 lstopo 生成的 AWS P5 实例完整硬件拓扑图" loading="lazy" /><figcaption>使用 lstopo 生成的 AWS P5 实例完整硬件拓扑图</figcaption></figure>
+<h4>PCIe 编码效率与两跳串联瓶颈推导</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>PCIe 版本</th>
+<th>编码方式</th>
+<th>单通道信号速率</th>
+<th>×1 (GB/s)</th>
+<th>×2 (GB/s)</th>
+<th>×4 (GB/s)</th>
+<th>×8 (GB/s)</th>
+<th>×16 (GB/s)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.0</td>
+<td>8b/10b (80%)</td>
+<td>2.5 GT/s</td>
+<td>0.25</td>
+<td>0.5</td>
+<td>1</td>
+<td>2</td>
+<td>4</td>
+</tr>
+<tr>
+<td>2.0</td>
+<td>8b/10b (80%)</td>
+<td>5.0 GT/s</td>
+<td>0.5</td>
+<td>1</td>
+<td>2</td>
+<td>4</td>
+<td>8</td>
+</tr>
+<tr>
+<td>3.0</td>
+<td>128b/130b (98.5%)</td>
+<td>8.0 GT/s</td>
+<td>0.985</td>
+<td>1.969</td>
+<td>3.938</td>
+<td>7.877</td>
+<td>15.754</td>
+</tr>
+<tr>
+<td>4.0</td>
+<td>128b/130b (98.5%)</td>
+<td>16.0 GT/s</td>
+<td>1.969</td>
+<td>3.938</td>
+<td>7.877</td>
+<td><strong>15.754</strong></td>
+<td>31.508</td>
+</tr>
+<tr>
+<td>5.0</td>
+<td>128b/130b (98.5%)</td>
+<td>32.0 GT/s</td>
+<td>3.938</td>
+<td>7.877</td>
+<td>15.754</td>
+<td>31.508</td>
+<td><strong>63.015</strong></td>
+</tr>
+<tr>
+<td>6.0</td>
+<td>PAM4 + FLIT</td>
+<td>64.0 GT/s</td>
+<td>7.563</td>
+<td>15.125</td>
+<td>30.25</td>
+<td>60.5</td>
+<td>121</td>
+</tr>
+<tr>
+<td>7.0</td>
+<td>PAM4 + FLIT</td>
+<td>128.0 GT/s</td>
+<td>15.125</td>
+<td>30.25</td>
+<td>60.5</td>
+<td>121</td>
+<td>242</td>
+</tr>
+</tbody>
+</table></div>
+<p>以 PCIe 4.0 x8 与 5.0 x16 为例，有效单向带宽精确等于：
+\[B_{\text{Gen4 x8}} = 8 \times 16.0\text{ GT/s} \times \frac{128}{130} \times \frac{1}{8\text{ bit/B}} = 15.754\text{ GB/s}\]
+\[B_{\text{Gen5 x16}} = 16 \times 32.0\text{ GT/s} \times \frac{128}{130} \times \frac{1}{8\text{ bit/B}} = 63.015\text{ GB/s}\]</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e74_aws-bandwidth-bottleneck.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>AWS P5 实例上的 CPU 到 GPU 通信路径</figcaption></figure>
+<p>在 AWS P5 架构中，整机具备 2 个 NUMA 节点（双路 AMD EPYC 7R13，每路 48 核），每路 CPU 通过 <strong>PCIe Gen4 x8（15.754 GB/s）</strong> 挂接 4 颗 PCIe 交换机，每颗交换机再以 <strong>PCIe Gen5 x16（63.015 GB/s）</strong> 挂接 1 张 H100 GPU。因此 CPU–GPU 串联链路的有效上限由短板决定：
+\[B_{\text{CPU}\to\text{GPU}} = \min\!\left(B_{\text{Gen4 x8}},\; B_{\text{Gen5 x16}}\right) = 15.754\text{ GB/s}\]</p>
+<p>用 <code>nvbandwidth</code> 实测拷贝带宽（<code>host_to_device_memcpy_ce</code>）与指针追踪往返延迟（<code>host_device_latency_sm</code>）：</p>
+<pre><code class="hljs language-bash">$ ./nvbandwidth -t host_to_device_memcpy_ce -b &lt;message_size&gt; -i 5
+$ ./nvbandwidth -t host_device_latency_sm -i 5
+</code></pre>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e75_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>使用 nvbandwidth 实测的 CPU 到 GPU 通信带宽</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e76_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>使用 nvbandwidth 实测的 CPU 到 GPU 往返延迟</figcaption></figure>
+<p>实测核心结论与工程对策：</p>
+<ol>
+<li><strong>带宽锁定 ~14.2 GB/s</strong>：达到 PCIe Gen4 x8 理论值（15.754 GB/s）的 90%，证实第一跳是唯一瓶颈。</li>
+<li><strong>往返延迟 ~1.4 μs</strong>：解释了单个核函数微秒级 Launch Overhead 的物理来源。在含大量小算子（如小 Batch 推理、未融合 MoE）场景中：
+<ul>
+<li><strong>CUDA Graphs</strong>：将整张计算图一次性捕获并整体重放，消除逐算子 CPU 下发往返延迟；</li>
+<li><strong>避免隐式 CPU–GPU 同步</strong>：例如 MakoGenerate 优化 DeepSeek MoE 时，将每次前向的 1,043 次核函数启动与 67 次 CPU–GPU 同步重构压减至 533 次启动与 3 次同步，直接砍掉 <strong>97%</strong> 同步开销并降低 <strong>44%</strong> 端到端延迟；</li>
+<li><strong>下一代硬件破局</strong>：NVIDIA <strong>Grace Hopper</strong> 通过 <strong>1:1 GPU-CPU 配比</strong>（单卡 CPU 内存带宽 3.5×）与 <strong>NVLink-C2C（900 GB/s vs. PCIe Gen5 128 GB/s，7× 带宽）</strong> 及 <strong>GB200 同板集成</strong>彻底消除 PCIe 瓶颈。</li>
+</ul>
+</li>
+<li><strong>多路 NUMA 亲和性</strong>：执行 <code>numactl --hardware</code> 显示本节点距离 <code>10</code>、跨插槽距离 <code>32</code>（需穿越 AMD Infinity Fabric，<strong>3.2 倍延迟惩罚</strong>）。进程绑核错误将直接劣化数据加载与通信控制面延迟。</li>
+</ol>
+<hr>
+<h3 id="节点内-gpu-间通信三条路径与-nvlink-sharp">节点内 GPU 间通信：三条路径与 NVLink SHARP</h3>
+<p>节点内多卡间存在三种截然不同的通信通道，性能相差超过两个数量级：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>通信路径</th>
+<th>触发 / 验证方式 (<code>NCCL_DEBUG=INFO</code>)</th>
+<th>物理瓶颈链路</th>
+<th>NCCL SendRecv 实测单向</th>
+<th>相对 CPU 倍率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1. CPU / SHM 中转</strong></td>
+<td><code>NCCL_P2P_DISABLE=1 FI_PROVIDER=tcp</code><br/><code>via SHM/direct/direct</code></td>
+<td>往返 PCIe Gen4 x8 (15.75 GB/s) + 主机内存总线争抢</td>
+<td><strong>3.24 GB/s</strong></td>
+<td>1×</td>
+</tr>
+<tr>
+<td><strong>2. EFA GPUDirect RDMA</strong></td>
+<td><code>NCCL_P2P_DISABLE=1 FI_PROVIDER=efa</code><br/><code>via NET/Libfabric/0/GDRDMA/Shared</code></td>
+<td>4× 100 Gbps EFA 网卡（共 50 GB/s）挂于同 PCIe Gen5 交换机（绕过 CPU）</td>
+<td><strong>38.16 GB/s</strong></td>
+<td>11.8×</td>
+</tr>
+<tr>
+<td><strong>3. NVLink 4.0 P2P</strong></td>
+<td>默认自动启用<br/><code>via P2P/CUMEM</code></td>
+<td>18 条 NVLink 4.0 链路经 4× NVSwitch（900 GB/s 双向 / 450 GB/s 单向）</td>
+<td><strong>364.93 GB/s</strong><br/>(双向 <code>nvbandwidth</code>: <strong>786 GB/s</strong>)</td>
+<td><strong>112.6×</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>依次检视三条路径的数据流向可视化图：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e77_aws-bandwidth-bottleneck.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>经由 CPU 和主机内存的节点内 GPU 间通信路径（需低效往返 PCIe 交换机与 CPU）</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e78_aws-bandwidth-bottleneck.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>经由 libfabric EFA 的节点内 GPU 间通信路径（节点内效率低于 NVLink）</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e79_aws-bandwidth-bottleneck.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>经由 NVLink 的节点内 GPU 间直接通信路径</figcaption></figure>
+<p><strong>关键拓扑洞见</strong>：</p>
+<ul>
+<li><strong>为何 EFA GDRDMA 在不经由 CPU 的情况下能跑到 ~38–50 GB/s？</strong> 因为在 AWS P5 上，每颗 PCIe Gen5 交换机（63.02 GB/s）下<strong>同时直挂了 1 张 H100 与 4 张 100 Gbps EFA 网卡（合计 50 GB/s &lt; 63.02 GB/s）</strong>。GPUDirect RDMA 允许 NIC 直接 DMA 访问 GPU 显存，数据只在 PCIe Switch 内部折返，完全绕开了狭窄的 15.75 GB/s CPU 上行链路！</li>
+<li><strong>历代 NVLink 带宽演进</strong>：Volta NVLink 2.0（300 GB/s）→ Ampere NVLink 3.0（600 GB/s）→ <strong>Hopper NVLink 4.0（900 GB/s：18 链路 × 50 GB/s 双向）</strong> → Blackwell NVLink 5.0（1,800 GB/s）。在 8 卡 DGX H100 / P5 节点内，每张 GPU 以 <code>5 + 4 + 4 + 5</code> 链路全互联至 4 颗第三代 NVSwitch，任意两卡恒定仅 <strong>1 跳</strong>，全机汇聚 <strong>3.6 TB/s</strong> 无阻塞双向交换带宽。</li>
+</ul>
+<h4>实测对比：点对点、All-Reduce 与 All-to-All</h4>
+<pre><code class="hljs language-bash">$ FI_PROVIDER=XXX NCCL_P2P_DISABLE=X sendrecv_perf -b 8 -e 8G -f 2 -g 1 -c 1 -n 100
+$ ./nvbandwidth -t device_to_device_bidirectional_memcpy_write_ce -b &lt;message_size&gt; -i 5
+</code></pre>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e80_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>使用 NCCL SendRecv 实测的节点内 GPU 间通信带宽对比</figcaption></figure>
+<p>双向 <code>nvbandwidth</code> 全矩阵测试中，8 张 H100 任意两两之间均稳定达到 <strong>785.8–786.1 GB/s</strong>（总和 44,013 GB/s），占 900 GB/s 理论值的 <strong>~87%（约 85%+ 有效负载）</strong>。</p>
+<p>接下来对比单节点两大核心集合通信算子：<code>all_reduce_perf</code> 与 <code>all_to_all_perf</code>：</p>
+<pre><code class="hljs language-bash">$ ./all_reduce_perf -b 8 -e 16G -f 2 -g 1 -c 1 -n 100
+$ ./all_to_all_perf -b 8 -e 16G -f 2 -g 1 -c 1 -n 100
+</code></pre>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e81_nccl-all-reduce-singlenode-bandwidth-plot.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>单节点 NCCL All-Reduce 集合通信总线带宽实测</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e82_nccl-alltoall-singlenode-bandwidth-plot.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>单节点 NCCL All-to-All 集合通信总线带宽实测</figcaption></figure>
+<p><strong>为什么单节点 All-Reduce 达到 480 GB/s（突破 NVLink 4.0 单向 450 GB/s 物理极限），而 All-to-All 只有 340 GB/s？</strong></p>
+<p>答案在于第三代 NVSwitch 内置的 <strong>NVLink SHARP（NVLS，网内硬件规约加速）</strong>：</p>
+<figure class="book-figure"><img src="../../assets/images/image_2891384e-bcac-80e2-9cc5-c2c46c7ab39b.png" alt="NVLink SHARP（NVLS）在 NVSwitch 上实现硬件加速集合通信的示意图" loading="lazy" /><figcaption>NVLink SHARP（NVLS）在 NVSwitch 上实现硬件加速集合通信的示意图</figcaption></figure>
+<ul>
+<li><strong>常规 Ring All-Reduce</strong>：每张 GPU 必须在 ReduceScatter 阶段发出 $\frac{P-1}{P}S$、并在 AllGather 阶段再发出 $\frac{P-1}{P}S$，单向链路总流量为 $2\frac{P-1}{P}S$，故 <code>busbw</code> 物理上限严格受限于单向链路带宽 $B_{\text{uni}} = 450\text{ GB/s}$（实测约 360–370 GB/s）。</li>
+<li><strong>NVLS 硬件网内规约</strong>：NVSwitch 硅片内部集成了硬件算术规约引擎与多播（Multicast）能力。8 张 GPU 只需各自将张量 $S$ 发往 NVSwitch 一次，NVSwitch 在交换芯片内直接完成求和归约并将结果同步多播回所有 8 张 GPU。每张 GPU 仅消耗 $1\times S$ 的发带宽和 $1\times S$ 的收带宽——相比传统算法将物理线缆流量压缩近一半！按照 NCCL 统一口径 $\text{busbw} = \frac{2(P-1)}{P} \cdot \frac{S}{t}$ 换算，等效总线带宽得以突破 450 GB/s 单向限制，实测飙升 <strong>~1.3 倍至 480 GB/s</strong>。</li>
+<li><strong>All-to-All 无法借力 NVLS</strong>：All-to-All 是任意 GPU 间的个性化点对点数据重排（Permutation），不存在可合并的归约操作，只能老老实实走 NVLink 基础链路，因而实测为 <strong>340 GB/s</strong>。</li>
+</ul>
+<div class="takeaway"><p><strong>⚡ 算通重叠前沿：SymmetricMemory 与 Warp 级特化</strong></p>
+<p>在传统粗粒度异步流（CUDA Stream）重叠之外，前沿系统正在探索两条更深层的优化路线：① PyTorch 的 <a href="https://dev-discuss.pytorch.org/t/pytorch-symmetricmemory-harnessing-nvlink-programmability-with-ease/2798">SymmetricMemory API</a> 允许直接对 NVLink 与 NVLS 发起细粒度编程控制；② <strong>ThunderKittens</strong> 等核函数框架采用 <strong>Warp 级特化（Warp Specialization）</strong>，在一个 SM 内划拨专用 Warp 持续发起 NVLink 传输，其余 Warp 全力驱动 Tensor Core 计算，实现计算与多卡通信的微秒级细粒度重叠。</p>
+</div>
+<hr>
+<h3 id="跨节点-gpu-间通信与-nccl-集合通信数学推导">跨节点 GPU 间通信与 NCCL 集合通信数学推导</h3>
+<p>扩展至多台服务器时，高速网络（Ethernet / RoCE / InfiniBand / AWS EFA）接管跨机流量：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>技术指标</th>
+<th>以太网 (25–100 Gbps)</th>
+<th>以太网 (200–400 Gbps)</th>
+<th>RoCE</th>
+<th>InfiniBand</th>
+<th>AWS EFA (P5 单节点聚合)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>主要厂商</strong></td>
+<td>多家厂商</td>
+<td>多家厂商</td>
+<td>多家厂商</td>
+<td>NVIDIA/Mellanox</td>
+<td>AWS 定制（基于 SRD）</td>
+</tr>
+<tr>
+<td><strong>单向带宽</strong></td>
+<td>25–100 Gbps</td>
+<td>200–400 Gbps</td>
+<td>100 Gbps</td>
+<td>400 Gbps</td>
+<td>32 × 100 Gbps = <strong>3,200 Gbps (400 GB/s)</strong></td>
+</tr>
+<tr>
+<td><strong>端到端延迟 (μs)</strong></td>
+<td>10–30</td>
+<td>N/A</td>
+<td>~1</td>
+<td>&lt;1</td>
+<td>跨机 NCCL P2P ~40–53 μs</td>
+</tr>
+<tr>
+<td><strong>支持 RDMA / GDRDMA</strong></td>
+<td>否</td>
+<td>否</td>
+<td>是（需 ECN/PFC）</td>
+<td>是</td>
+<td>是（libfabric + SRD 无序多路径）</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e83_aws-bandwidth-bottleneck.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>经由 libfabric EFA 的跨节点 GPU 间通信路径</figcaption></figure>
+<p>跨不同节点数实测 AWS P5 集群的带宽与延迟扩展性：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e84_nccl-bandwidth-comparison.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>AWS P5 实例跨不同节点数的集合通信带宽扩展性对比</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e85_nccl-latency-comparison.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>AWS P5 实例跨不同节点数的集合通信延迟扩展性对比</figcaption></figure>
+<div class="algorithm"><p><strong>核心数学推导：NCCL 带宽指标、Ring vs. Tree All-Reduce 与 All-to-All 断崖公式</strong></p>
+<p>设集群共有 $P$ 张 GPU（分布于 $K$ 个节点，每节点 $G=8$ 卡，$P = 8K$），待通信张量总大小为 $S$ 字节，单跳启动延迟为 $\alpha$，单向有效链路带宽为 $B$。</p>
+<p><strong>1. 算法带宽（<code>algbw</code>）与总线带宽（<code>busbw</code>）的换算</strong>
+NCCL Tests 报告的核心纵轴 <code>busbw</code> 用于剥离 GPU 数量 $P$ 的影响、直接与物理硬件带宽对比：
+\[\text{algbw} = \frac{S}{t}, \qquad \text{busbw}_{\text{AllReduce}} = \frac{2(P-1)}{P} \cdot \text{algbw}, \qquad \text{busbw}_{\text{AllToAll}} = \frac{P-1}{P} \cdot \text{algbw}\]</p>
+<p><strong>2. Ring All-Reduce vs. Double Binary Tree All-Reduce</strong></p>
+<ul>
+<li><strong>Ring 算法</strong>（分 ReduceScatter + AllGather 两阶段，共 $2(P-1)$ 步，每步传输 $S/P$）：
+\[T_{\text{Ring-AR}} = 2(P-1)\alpha + 2\frac{P-1}{P}\frac{S}{B}\]
+<ul>
+<li><strong>优点</strong>：大消息（$S \to \infty$）时 $\text{busbw} \to B$，<strong>渐近带宽最优</strong>；</li>
+<li><strong>缺点</strong>：延迟项 $2(P-1)\alpha$ 随卡数 $P$ <strong>线性爆炸</strong>，大规模集群小消息性能极差。</li>
+</ul>
+</li>
+<li><strong>Tree / Double Binary Tree 算法</strong>（流水线切块传输，树高 $h = \lceil \log_2 P \rceil$）：
+\[T_{\text{Tree-AR}} = 2\lceil \log_2 P \rceil \alpha + 2\frac{S}{B}\]
+<ul>
+<li><strong>优点</strong>：延迟项降为 <strong>$O(\log P)$</strong>！通过构造两棵互补二叉树（每个节点在一棵树中做内部节点、在另一棵树中做叶子节点），有效消除了单树叶子节点闲置问题，兼顾对数级延迟与满带宽；</li>
+<li><strong>对应实测（图 e84 &amp; e85）</strong>：节点内用 NVLink/NVLS 规约，跨节点走 8-Rail 胖树（每张 GPU 独立 4 张 EFA = 50 GB/s，整机 400 GB/s）。3–16 节点间 All-Reduce 稳定维持在 <strong>320–350 GB/s</strong> 几乎不衰减，延迟从 1 节点 12.9 μs → 2 节点 55.5 μs → 16 节点 235 μs。</li>
+</ul>
+</li>
+</ul>
+<p><strong>3. 为什么 All-to-All 跨入 2 节点就从 344 GB/s 暴跌至 81 GB/s，16 节点跌至 45–58 GB/s？</strong>
+在 $K$ 节点（每节点 8 卡）全互联 All-to-All 中，任意一张 GPU 向其余 $8K - 1$ 张 GPU 发送等量数据，其中落在<strong>本节点外（必须穿越跨机 EFA 网络）</strong>的流量占比为：
+\[f_{\text{internode}}(K) = \frac{8(K-1)}{8K - 1}\]
+每张 GPU 的单向 EFA 跨机带宽上限为 $B_{\text{EFA}} = 4 \times 12.5 = 50\text{ GB/s}$。若节点内 NVLink 耗时可忽略，跨机链路成为绝对瓶颈，则总耗时下界为 $t \ge \frac{f_{\text{internode}}(K) \cdot \frac{8K-1}{8K} S}{B_{\text{EFA}}}$，从而推出 <code>busbw</code> 理论天花板：
+\[\text{busbw}_{\text{AllToAll}}(K) \le \frac{B_{\text{EFA}}}{f_{\text{internode}}(K)} \quad (K \ge 2)\]
+代入 $K$ 立刻验证实测数据：</p>
+<ul>
+<li><strong>$K = 1$</strong>：$f_{\text{internode}} = 0\%$，100% 走 NVLink → 实测 <strong>344 GB/s</strong>（延迟 7.6 μs）；</li>
+<li><strong>$K = 2$</strong>：$f_{\text{internode}} = \frac{8}{15} = 53.3\%$，理论上限 $\le \frac{50}{0.533} = 93.8\text{ GB/s}$ → 实测 <strong>81 GB/s</strong>（延迟跃升至 60 μs）；</li>
+<li><strong>$K = 16$</strong>：$f_{\text{internode}} = \frac{120}{127} = 94.5\%$，理论上限 $\le \frac{50}{0.945} = 52.9\text{ GB/s}$ → 实测 <strong>45–58 GB/s</strong>（几乎贴合 50 GB/s 单卡 EFA 极限！延迟因多对多微突发拥塞超线性飙升至 <strong>621 μs</strong>）。</li>
+</ul>
+<p><strong>4. Send/Recv 在 5+ 节点腰斩的秘密</strong>
+2–4 节点实测 42–43 GB/s，5+ 节点骤降至 ~21 GB/s，原因是 NCCL 在 $>4$ 节点时自动将 <code>nChannelsPerNetPeer</code> 从 2 降为 1。强制设置 <code>NCCL_NCHANNELS_PER_NET_PEER=2</code> 可恢复满血，但需警惕其对 All-to-All 等其他通信模式的副作用（NCCL Issue #1272）。</p>
+</div>
+<div class="takeaway"><p><strong>🚀 架构师并行映射准则与 NVSHMEM 演进</strong></p>
+<ul>
+<li><strong>异构拓扑对齐</strong>：节点内 NVLink（450 GB/s 单向 / 900 GB/s 双向）与跨节点 EFA（50 GB/s/卡）存在 <strong>9 倍</strong>带宽鸿沟。因此<strong>张量并行（TP）与高频专家并行（EP）应优先收敛于单机 8 卡 NVLink 域内</strong>，而将 <strong>数据并行（DP/FSDP）</strong> 放置于扩展性几乎恒定的跨节点 8-Rail 胖树网络上（320–350 GB/s）。</li>
+<li><strong>MoE 与 NVSHMEM</strong>：对于必须跨节点执行细粒度小消息 All-to-All 的超大规模 MoE，传统 CPU 代理通信延迟过高。采用 <strong>NVSHMEM + GPUDirect Async</strong>（PGAS 全局显存地址空间 + GPU 核函数直发单边网络请求）可在小消息（&lt; 1 KiB）上实现高达 <strong>9.5 倍</strong>吞吐跃升，支持 IB/RoCE、Slingshot-11 及 AWS EFA。</li>
+</ul>
+</div>
+<details class="problem-details"><summary>自测思考题：为什么 2 节点上的 All-Reduce 几乎没有掉速（479 GB/s vs 单节点 480 GB/s），而 3 节点才降到 ~330 GB/s？</summary><div class="details-body"><p>在 2 节点（$K=2$）全互联分层 All-Reduce 中，每张 GPU 的跨机阶段只需要与<strong>对端唯一一台节点</strong>交换各自规约后的 $1/8$ 分片（即每张 GPU 仅发出/接收 $S/8$），此时每个节点需要通过 32 张 EFA 网卡（400 GB/s）传输的总跨机数据仅为 $S$（因为 8 张卡先在节点内经 NVLink 完成 ReduceScatter，每张卡仅负责 $S/8$ 的跨机 All-Reduce，再节点内 AllGather）。
+对 $K$ 节点 Ring 而言，跨机阶段数据量为 $2\frac{K-1}{K}\cdot \frac{S}{8}$：</p>
+<ul>
+<li>当 $K = 2$ 时，系数 $2\frac{2-1}{2} = 1$，跨机仅需传输 $1\times \frac{S}{8}$，单卡 EFA 50 GB/s 折合全张量有效带宽高达 $50 \times 8 = 400\text{ GB/s}$ 以上（叠加上双工与 <code>busbw</code> 因子 $2\times\frac{15}{16}=1.875$，刚好与单节点 ~480 GB/s 接近！）；</li>
+<li>当 $K \ge 3$ 时，跨机传输量因子 $2\frac{K-1}{K}$ 从 $1.0$ 增长至 $1.33 \to 2.0$，跨机耗时随之翻倍，等效 <code>busbw</code> 便回落并收敛至约 <strong>320–350 GB/s</strong> 的稳态平台！</li>
+</ul>
+</div></details>
+<hr>
+<h2 id="troubleshooting-interconnect">生产集群互联故障排查清单</h2>
+<p>当你实测的节点内或跨节点带宽显著低于上述基线（如 HBM &lt; 2.8 TB/s、NVLink &lt; 700 GB/s、多机 All-Reduce &lt; 300 GB/s）时，按以下五步系统排查：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>排查维度</th>
+<th>典型症状与根因</th>
+<th>关键诊断命令 / 修复配置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1. 通信库版本</strong></td>
+<td>旧版 NCCL / <code>aws-ofi-nccl</code> / <code>libfabric</code> / CUDA 缺失 NVLS 或 SRD 优化及 Bug 修复</td>
+<td>升级至云厂商最新 Deep Learning AMI，并在训练日志中固化所有通信库版本指纹</td>
+</tr>
+<tr>
+<td><strong>2. CPU 与 NUMA 亲和性</strong></td>
+<td>GPU 进程跨插槽调度，穿越 Infinity Fabric 引发 3.2× 访存延迟惩罚（距离 32 vs 10）</td>
+<td><code>numactl --hardware</code> 检查距离；按 PCI 拓扑将进程绑至本地 NUMA 核；容器异常时测试 <code>NCCL_IGNORE_CPU_AFFINITY=1</code> 与 <code>--cpu-bind none</code></td>
+</tr>
+<tr>
+<td><strong>3. 物理网络拓扑与摆放</strong></td>
+<td>节点分散在不同顶层交换机下，网络跳数增加导致延迟抖动与带宽下降</td>
+<td>使用 AWS <a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/how-ec2-instance-topology-works.html">Instance Topology API</a> 检查 Leaf（Level 3）节点归属，中小规模消融优先挑选同框实例</td>
+</tr>
+<tr>
+<td><strong>4. 网络环境变量</strong></td>
+<td>缺失 EFA/IB 推荐标志，导致未开启自适应路由、GDRDMA 或回退至 TCP/SHM</td>
+<td>开启 <code>NCCL_DEBUG=INFO</code> 核对实际传输通道（确认 <code>P2P/CUMEM</code> 与 <code>NET/Libfabric/.../GDRDMA</code>）；对照 <a href="https://github.com/aws-samples/awsome-distributed-training/blob/main/1.architectures/efa-cheatsheet.md">AWS EFA Cheatsheet</a> 配置</td>
+</tr>
+<tr>
+<td><strong>5. 容器底层权限</strong></td>
+<td>Docker/Enroot 限制共享内存、禁用 NUMA 或虚拟化 <code>/sys</code> 拓扑</td>
+<td>启动参数必须包含：<br/><code>--shm-size=1g --ulimit memlock=-1</code>（防 SHM/锁页内存 OOM）<br/><code>--cap-add SYS_NICE</code>（启用 NUMA 与 <code>cuMem</code> 分配）<br/>正确挂载宿主机 <code>/sys</code>（确保 NCCL 识别真实 PCIe 拓扑）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>AWS EC2 Instance Topology API 物理摆放实测案例（16 台 <code>p5.48xlarge</code>）</strong></p>
+<pre><code class="hljs language-text">Level 1: nn-4aed5... (核心层 Core)
+└── Level 2: nn-48b0a... (汇聚层 Spine)
+    ├── Level 3: nn-d2ad4... (叶子交换机 1 · 同框 2 台: 02e1b4f9, 05388ebf)
+    ├── Level 3: nn-2d36a... (叶子交换机 2 · 1 台: 03bfac00)
+    ├── Level 3: nn-65fc9... (叶子交换机 3 · 1 台: d92bab46)
+    ├── Level 3: nn-fbb73... (叶子交换机 4 · 1 台: 97a542e4)
+    ├── Level 3: nn-65290... (叶子交换机 5 · 同框 3 台: e2c87e43, afa887ea, 66c12e70) ← 3 节点消融最优同框组
+    ├── Level 3: nn-27373... (叶子交换机 6 · 1 台: 9412bdf3)
+    ├── Level 3: nn-5adeb... (叶子交换机 7 · 1 台: 87bd4dc8)
+    ├── Level 3: nn-dbe4f... (叶子交换机 8 · 1 台: b001549b)
+    ├── Level 3: nn-fde84... (叶子交换机 9 · 同框 2 台: 10ed8172, 7c1d0a09)
+    ├── Level 3: nn-3c5c0... (叶子交换机 10 · 1 台: 925ce932)
+    ├── Level 3: nn-94247... (叶子交换机 11 · 1 台: c9bc34db)
+    └── Level 3: nn-8f3c1... (叶子交换机 12 · 1 台: 328d5d04)
+</code></pre>
+<p>同一 Level 3 叶子交换机下的实例（如 <code>nn-65290...</code> 下的 3 台实例）彼此仅隔 <strong>1 跳交换机</strong>，而跨 Level 3 实例则必须绕行 Level 2 汇聚交换机（<strong>3 跳</strong>）。在规划小规模高频通信消融实验时，基于拓扑 API 精选同框节点可立竿见影地降低尾延迟。</p>
+<hr>
+<div class="next-section"><p>下一章我们将补齐 GPU 外部互联的最后一块拼图——<strong>并行存储（FSx Lustre / GPU Direct Storage）</strong>，并深入实战大规模集群的<strong>硬件验收、故障检测自愈与端到端吞吐压榨</strong>：<a href="../infra-resilience-throughput/">基础设施（下）：并行存储、弹性容错与吞吐压榨 →</a></p>
+</div>
+</article>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释</h2><ol><li id="fn-1">Warp 命名源自纺织业中的“经线”（Lindholm et al., 2008）。同类概念在 WebGPU 中称 subgroup、DirectX 中称 wave、Metal 中称 simdgroup。 <a class="fn-back" href="#fnref-1">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../post-training-rl/"><span class="pager-dir">← 上一章 (Part 7)</span><span class="pager-title">后训练 II：偏好优化与 RL</span></a>
+        <a class="pager-card next" href="../infra-resilience-throughput/"><span class="pager-dir">下一章 (Part 9) →</span><span class="pager-title">基础设施 II：存储与容错</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#gpu-内部剖析微架构算力与显存层级">GPU 内部剖析：微架构、算力与显存层级</a></li><li class="toc-h3"><a href="#计算单元warp-调度与数值精度算力">计算单元、Warp 调度与数值精度算力</a></li><li class="toc-h3"><a href="#gpu-显存层级与-nsight-compute-剖析">GPU 显存层级与 Nsight Compute 剖析</a></li><li class="toc-h3"><a href="#roofline-性能模型算术强度与算子融合推导">Roofline 性能模型：算术强度与算子融合推导</a></li><li class="toc-h2"><a href="#gpu-外部互联pcienvlink-与多机网络拓扑">GPU 外部互联：PCIe、NVLink 与多机网络拓扑</a></li><li class="toc-h3"><a href="#cpu-到-gpu-通信与-pcie-拓扑瓶颈分析">CPU 到 GPU 通信与 PCIe 拓扑瓶颈分析</a></li><li class="toc-h3"><a href="#节点内-gpu-间通信三条路径与-nvlink-sharp">节点内 GPU 间通信：三条路径与 NVLink SHARP</a></li><li class="toc-h3"><a href="#跨节点-gpu-间通信与-nccl-集合通信数学推导">跨节点 GPU 间通信与 NCCL 集合通信数学推导</a></li><li class="toc-h2"><a href="#troubleshooting-interconnect">生产集群互联故障排查清单</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>每一个大模型都始于一次小规模消融实验 · 交互精学版 · Smol Training Playbook</title>
+  <meta name="description" content="基线选择、训练框架评估、30B 消融配置与工程实验纪律" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Smol Training Playbook<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../small-ablations/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">原版 Space ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/smol-training-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">战略与消融基线</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>总览与训练指南针</span></a>
+<a class="nav-link active" href="../small-ablations/"><span class="nav-part">P1</span><span>从小规模消融出发</span></a>
+<div class="sidebar-group-title">模型架构与数据</div>
+<a class="nav-link" href="../architecture-design/"><span class="nav-part">P2</span><span>架构设计 I：注意力与位置</span></a>
+<a class="nav-link" href="../architecture-tok-opt/"><span class="nav-part">P3</span><span>架构设计 II：分词与优化器</span></a>
+<a class="nav-link" href="../data-curation/"><span class="nav-part">P4</span><span>预训练数据策展艺术</span></a>
+<div class="sidebar-group-title">预训练与后训练</div>
+<a class="nav-link" href="../training-marathon/"><span class="nav-part">P5</span><span>预训练马拉松与排障</span></a>
+<a class="nav-link" href="../post-training-sft/"><span class="nav-part">P6</span><span>后训练 I：评测与 SFT</span></a>
+<a class="nav-link" href="../post-training-rl/"><span class="nav-part">P7</span><span>后训练 II：偏好优化与 RL</span></a>
+<div class="sidebar-group-title">集群基础设施与总结</div>
+<a class="nav-link" href="../infra-gpu-networking/"><span class="nav-part">P8</span><span>基础设施 I：GPU 与网络</span></a>
+<a class="nav-link" href="../infra-resilience-throughput/"><span class="nav-part">P9</span><span>基础设施 II：存储与容错</span></a>
+<a class="nav-link" href="../conclusion-references/"><span class="nav-part">P10</span><span>总结与参考文献</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 1 · 交互精学版</div>
+        <h1 class="chapter-title">每一个大模型都始于一次小规模消融实验</h1>
+        <p class="chapter-subtitle">基线选择、训练框架评估、30B 消融配置与工程实验纪律</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">Hugging Face SmolLM 团队 ↗</a></span>
+          <span>·</span>
+          <a href="../../small-ablations/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本章将拆解大语言模型预训练最容易被忽视、却决定全局成败的“起手式”——<strong>如何用最小算力成本构建高信噪比（SNR）的消融实验体系</strong>。在精学版中，我们不仅完整覆盖基线选型、框架评估、1B/3B 消融配置、评测信噪比与工程纪律，还会把原文隐含的<strong>参数量拆解公式、$6ND$ 算力与 MFU 核算、二项分布抽样方差以及全周期 GPU-Hour 预算模型</strong>全部显式推导出来。</p>
+<div class="takeaway"><p><strong>本节核心工程心智模型</strong></p>
+<p>LLM 预训练是一门高成本的实验科学而非纯理论推演。优秀的消融体系必须在两个相互制约的目标之间找到帕累托最优点：</p>
+<ol>
+<li><strong>迭代速度（Speed）</strong>：单轮实验控制在 $1 \sim 2$ 天内（单节点 8×H100 跑 1B×45B tokens 仅需约 $37.2\text{ h}$），最大化单位时间内的假设吞吐量；</li>
+<li><strong>统计分辨力（Reliability / SNR）</strong>：评测信号必须满足单调性、低方差、高于随机基线与排序一致性，且改动须严格遵循 <strong>Derisking（去风险化）</strong> 与<strong>单变量控制</strong>原则。</li>
+</ol>
+</div>
+<h2 id="一经验主义与基线选择为什么不从零设计架构">一、经验主义与基线选择：为什么不从零设计架构？</h2>
+<h3 id="11-直觉失效案例为什么-arxiv-高质量语料在小模型上反而掉点">1.1 直觉失效案例：为什么 arXiv “高质量语料”在小模型上反而掉点？</h3>
+<p>纯靠纸面推理设计 LLM 配方极易翻车。一个经典反直觉现象来自 DeepSeekMath / GRPO 的实证发现：将海量高质量 STEM 论文集（arXiv）大比例混入小模型预训练语料，不仅不能提升通用能力，反而会<strong>拉低模型综合表现</strong>。</p>
+<p>从数据分布与表征容量视角看，小参数模型（如 1B–3B）的权重容量高度受限，arXiv 语料虽然知识密度极高，但其句法、符号与行文风格高度收窄在狭义学术范式内，过度占比会挤占通用自然语言分布的拟合预算，导致模型在开放域常识与通用理解任务上发生分布偏移。</p>
+<p>因此，团队必须像统计力学尚未建立前的热力学家一样——<strong>依靠严谨可控的受控实验建立经验定律，而非凭直觉拍板</strong>。</p>
+<h3 id="12-基线模型选型矩阵20252026-主流谱系">1.2 基线模型选型矩阵（2025–2026 主流谱系）</h3>
+<p>所有工业级大模型都站在前人验证过的底座上迭代（Qwen1 ← Llama，Llama 3 ← Llama 2，Kimi K2 ← DeepSeek-V3）。继承成熟基线意味着直接复用社区经过数千次实验排雷后的初始化尺度、归一化位置、超参范围与底层算子实现。</p>
+<p>挑选基线必须同时检验四项硬约束：<strong>部署场景匹配度</strong>、<strong>数万亿 Token 级实战验证</strong>、<strong>公开可复现超参文档</strong>、<strong>训练/推理双端框架原生支持</strong>。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>架构类型</th>
+<th>代表开源基线家族</th>
+<th>典型参数规模</th>
+<th>核心系统权衡（端侧 vs 云端）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>稠密（Dense）</strong></td>
+<td><a href="https://huggingface.co/collections/meta-llama/llama-31-669fc079a0c406a149a5738f">Llama 3.1</a> / <a href="https://huggingface.co/collections/meta-llama/llama-32-66f448ffc8c32f949b04c8cf">Llama 3.2</a> / <a href="https://huggingface.co/collections/Qwen/qwen3-67dd247413f0e2e4f653967f">Qwen3</a> / <a href="https://huggingface.co/collections/google/gemma-3-release-67c6c6f89c4f76621268bb6d">Gemma 3</a> / <a href="https://huggingface.co/collections/HuggingFaceTB/smollm2-6723884218bcda64b34d7db9">SmolLM2</a> &amp; <a href="https://huggingface.co/HuggingFaceTB/SmolLM3-3B">SmolLM3</a></td>
+<td>135M – 70B（SmolLM3 选 3B）</td>
+<td>内存占用与计算量线性绑定；<strong>极适合端侧内存受限场景</strong>，训练/推理通信极简</td>
+</tr>
+<tr>
+<td><strong>混合专家（MoE）</strong></td>
+<td><a href="https://huggingface.co/collections/Qwen/qwen3-67dd247413f0e2e4f653967f">Qwen3 MoE</a> / <a href="https://huggingface.co/collections/openai/gpt-oss-68911959590a1634ba11c7a4">gpt-oss</a> / <a href="https://huggingface.co/moonshotai/Moonlight-16B-A3B-Instruct">Kimi Moonlight</a> / <a href="https://huggingface.co/collections/moonshotai/kimi-k2-6871243b990f2af5ba60617d">Kimi K2</a> / <a href="https://huggingface.co/deepseek-ai/DeepSeek-V3">DeepSeek-V3</a></td>
+<td>16B-A3B – 1T-A32B</td>
+<td>总参数决定知识容量、激活参数决定单 Token FLOPs；高吞吐云端性价比极高，但需应对 Expert Parallelism 的 All-to-All 通信与负载不均</td>
+</tr>
+<tr>
+<td><strong>混合架构（Hybrid）</strong></td>
+<td><a href="https://huggingface.co/Zyphra/models?search=zamba2">Zamba2</a> / <a href="https://huggingface.co/collections/tiiuae/falcon-h1-6819f2795bc406da60fab8df">Falcon-H1</a></td>
+<td>0.5B – 34B</td>
+<td>将线性复杂度状态空间模型（SSM/Mamba）与 Attention 交替堆叠，大幅压缩长上下文 KV Cache 显存</td>
+</tr>
+<tr>
+<td><strong>MoE + Hybrid</strong></td>
+<td><a href="https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Instruct">Qwen3-Next</a> / <a href="https://huggingface.co/MiniMaxAI/MiniMax-Text-01">MiniMax-01</a> / <a href="https://huggingface.co/XiaomiMiMo/MiMo-V2-Flash">MiMo-V2-Flash</a></td>
+<td>80B-A3B – 456B-A46B</td>
+<td>同时叠加稀疏激活与亚二次复杂度长序列优势，但框架复杂度与训练稳定性门槛最高</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="13-去风险化derisking的增量演进策略">1.3 去风险化（Derisking）的增量演进策略</h3>
+<p>选定基线后，面对注意力机制、位置编码、激活函数、归一化方案、优化器与超参等数十个可调维度，直接做全组合网格搜索（Grid Search）在算力上完全不可行。工程上采用<strong>增量基线演进（Greedy Sequential Integration）</strong>：</p>
+<ol>
+<li><strong>双问题准入过滤</strong>：测试任何改动前先拷问自己——<em>① 这是否直接服务于我的目标部署/能力场景？② 这是否明确优化训练吞吐、显存或稳定性？</em> 两者皆否直接剔除。</li>
+<li><strong>单变量消融与去风险化判定</strong>：改动必须被实验证明“要么提升目标评测指标，要么在可接受性能损失边界内换取显著系统收益（推理加速/降显存/提稳定）”，方可视为 <strong>Derisked</strong>。</li>
+<li><strong>滚动合入 + 可选留一法（Leave-One-Out）</strong>：将验证有效的改动合入生成新基线 $B_{k+1}$，在其上继续测下一项；若预算充裕，在冻结最终架构前对已合入改动执行 Leave-One-Out 复核，排查组件间的非线性负交互（类似 ScaleRL 的实践方法论）。</li>
+</ol>
+<h2 id="二训练框架的系统级评估与选型陷阱">二、训练框架的系统级评估与选型陷阱</h2>
+<p>选定训练框架时，有一条必须刻在墙上的红线：</p>
+<div class="algorithm"><p><strong>架构与系统红线：严禁在消融阶段与主训练阶段之间更换训练框架</strong></p>
+<p>即使两个框架实现了“数学定义完全相同”的 Transformer，底层融合算子（Fused Kernel，如 FlashAttention / Fused RMSNorm / Fused CrossEntropy）的浮点累加顺序、分布式规约精度（BF16 vs FP32 All-Reduce）、权重初始化 RNG 流以及数据打包（Packing）边界实现仍存在微小差异。这些差异在大规模长程训练中极易演化为不可预期的 Loss 偏移或梯度尖峰，令前期所有消融结论失效。</p>
+</div>
+<h3 id="四大主流分布式预训练框架系统对比">四大主流分布式预训练框架系统对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Megatron-LM</th>
+<th>DeepSpeed</th>
+<th>TorchTitan</th>
+<th>Nanotron</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>代码规模（核心 / 总计）</strong></td>
+<td>93k / 269k LoC</td>
+<td>94k / 194k LoC</td>
+<td>7k / 9k LoC</td>
+<td>15k / 66k LoC</td>
+</tr>
+<tr>
+<td><strong>核心并行抽象</strong></td>
+<td>3D 并行（TP/PP/DP）+ CP + EP 先驱</td>
+<td>ZeRO-1/2/3 + 3D 并行先驱</td>
+<td>原生 PyTorch <code>DTensor</code> / FSDP2 / TP / PP</td>
+<td>精简 3D 并行（TP/PP/DP + ZeRO-1）</td>
+</tr>
+<tr>
+<td><strong>旗舰验证案例</strong></td>
+<td>Kimi K2、Nemotron</td>
+<td>BLOOM、GLM</td>
+<td>PyTorch 官方持续验证</td>
+<td>StarCoder、SmolLM 系列</td>
+</tr>
+<tr>
+<td><strong>性能与生态成熟度</strong></td>
+<td>✅ 极高，生产特性完备</td>
+<td>✅ 极高，显存优化全面</td>
+<td>⚡ 稠密模型优，MoE 演进中</td>
+<td>✅ 针对 HF 生态深度优化（Ultra-Scale Playbook），MoE 建设中</td>
+</tr>
+<tr>
+<td><strong>二次开发与排障成本</strong></td>
+<td>⚠️ 代码耦合深，上手陡峭</td>
+<td>⚠️ 抽象层厚，定制调试难</td>
+<td>⚡ 极简模块化，适合快速魔改（如 Thinking Machines Lab Fork）</td>
+<td>⚡ 结构清晰，但需具备分布式并行功底</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>工程选型实操建议</strong>：</p>
+<ul>
+<li><strong>若追求极致迭代速度且具备 PyTorch 分布式功底</strong>：优先考虑 <strong>TorchTitan（或 Fork 二次开发）</strong> / <strong>Nanotron</strong>；</li>
+<li><strong>若训练超大规模 MoE（百亿至万亿参数）且不想从头补齐 EP/CP 稳定性</strong>：优先选 <strong>Megatron-LM</strong>；</li>
+<li><strong>多候选决策方法</strong>：锁定相同的模型架构、Micro-Batch Size、Global Batch Size、Sequence Length 与 BF16 精度，直接在你的目标集群（NVLink + IB/EFA）上跑短程基准测试，横向对比单卡吞吐（<code>tokens/s/GPU</code>）与 MFU。</li>
+</ul>
+<h2 id="三消融实验数学底座参数拆解6nd-与-gpu-hour-预算">三、消融实验数学底座：参数拆解、$6ND$ 与 GPU-Hour 预算</h2>
+<h3 id="31-两种缩放代理策略与非对称外推律">3.1 两种缩放代理策略与非对称外推律</h3>
+<p>如何用小算力预测大训练？工业界采用两种正交缩减路径：</p>
+<ul>
+<li><strong>同尺寸减 Token（Same-Scale, Fewer Tokens）</strong>：保持目标架构不变、大幅压缩训练步数。SmolLM3 在 3B 架构上用 <strong>100B tokens</strong> 跑消融，代理最终 <strong>11T tokens</strong> 主训练（算力缩放比 $110\times$）；基础架构探索则用 <strong>1B × 45B tokens</strong>。</li>
+<li><strong>代理小模型（Smaller Proxy Model）</strong>：当目标模型高达数千亿/万亿参数时，必须同时缩减参数量。例如 Kimi K2（1T 总参 / 32B 激活）使用 <strong>3B 总参 / 0.5B 激活</strong>的微型 MoE 跑早期消融。</li>
+</ul>
+<div class="announce"><p><strong>小尺度外推的非对称决策律</strong></p>
+<ul>
+<li><strong>负向淘汰高置信</strong>：如果在小尺度消融中某项改动明显拉低性能或破坏稳定性，可以<strong>高置信度直接淘汰</strong>，无需在大尺度浪费算力；</li>
+<li><strong>正向收益须谨慎外推</strong>：若某项改动在小尺度表现优异，<strong>必须确保训练 Token 数越过早期混沌区</strong>（通常高于 Chinchilla 最优点 $20N$），才能以高概率外推至更大规模。</li>
+</ul>
+</div>
+<h3 id="32-稠密-transformer-参数量精确拆解与公平对比原则">3.2 稠密 Transformer 参数量精确拆解与公平对比原则</h3>
+<p>改变注意力头数（MHA → GQA/MQA）或词嵌入策略（Tied → Untied）会大幅改变总参数量 $N$。若不控制等参量（Iso-Parameter）或等算力（Iso-FLOP），消融对比就会失真。</p>
+<p>对于采用 GQA 与 SwiGLU 的标准稠密 Llama 架构（隐藏维度 $d$、层数 $L$、查询头数 $n_q$、键值头数 $n_{kv}$、单头维度 $d_h = d/n_q$、FFN 中间维度 $d_{\text{ff}}$、词表大小 $V$，无 Bias），精确参数量公式为：</p>
+<p>\[N_{\text{emb}} = \begin{cases} V \cdot d, & \text{Tied Embeddings} \\ 2 V \cdot d, & \text{Untied Embeddings} \end{cases}\]</p>
+<p>\[N_{\text{attn}}^{(l)} = 2 d^2 + 2 d (n_{kv} d_h) = 2 d^2 \left(1 + \frac{n_{kv}}{n_q}\right)\]</p>
+<p>\[N_{\text{mlp}}^{(l)} = 3 \, d \, d_{\text{ff}}, \qquad N_{\text{norm}} = (2L + 1)\, d\]</p>
+<p>\[N_{\text{total}} = N_{\text{emb}} + L \cdot \left(N_{\text{attn}}^{(l)} + N_{\text{mlp}}^{(l)}\right) + N_{\text{norm}}\]</p>
+<p>将 SmolLM3 消融基线（Llama 3.2 1B 配置：$d=2048, L=16, n_q=32, n_{kv}=8, d_{\text{ff}}=8192, V=128{,}256$）代入验算：</p>
+<ul>
+<li><strong>Embedding（Tied）</strong>：$128{,}256 \times 2{,}048 = 262.67\text{M}$（占总参数 <strong>21.3%</strong>！若改为 Untied，总参数直接暴涨 $262.67\text{M}$ 至 $1.50\text{B}$，对比严重失真）；</li>
+<li><strong>16 层 GQA-8 Attention</strong>：$16 \times 2 \times 2048^2 \times (1 + 8/32) = 167.77\text{M}$（相比 MHA 节省了 $100.66\text{M}$ 参数）；</li>
+<li><strong>16 层 SwiGLU MLP</strong>：$16 \times 3 \times 2048 \times 8192 = 805.31\text{M}$（占主体 <strong>65.2%</strong>）；</li>
+<li><strong>RMSNorm</strong>：$33 \times 2048 \approx 0.07\text{M}$；</li>
+<li><strong>总参数量</strong>：$N_{\text{total}} \approx \mathbf{1.24\text{B}}$（非嵌入参数 $N_{\text{non-emb}} \approx 0.97\text{B}$；若采用原书 Python 辅助函数中的默认值 <code>num_key_value_heads=4</code>，则总参数为 $1.22\text{B}$）。</li>
+</ul>
+<p>你可以直接使用下方的交互式参数计算器，实时调整 <code>hidden_size</code>、层数、GQA 比例、词表大小与 Tied Embeddings，直观观察各模块的参数占比变化：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e04_parameter-calculator.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>交互式实验：稠密 Transformer 参数分布计算器（调整词表、GQA 与 Tied Embeddings 观察等参量配平）</figcaption></figure>
+<h3 id="33-核心算力公式c-approx-6nd-与消融-gpu-hour-精确核算">3.3 核心算力公式：$C \approx 6ND$ 与消融 GPU-Hour 精确核算</h3>
+<p>在规划任何消融实验前，必须能手算出<strong>总浮点计算量、墙钟时间（Wall-Clock Time）、GPU-Hours 与硬件利用率（MFU）</strong>四项关键指标。</p>
+<p>对于稠密 Transformer，处理 $D$ 个训练 Token 所需的有效算法浮点运算量满足经典近似：</p>
+<p>\[C \approx 6 N D\]</p>
+<details class="problem-details"><summary>推导展开：为什么稠密 Transformer 训练计算量约等于 6ND？</summary><div class="details-body"><p>对任意线性层矩阵乘 $Y = X W$（其中 $X \in \mathbb{R}^{B \times d_{\text{in}}}$，$W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}$，含参数 $n = d_{\text{in}} d_{\text{out}}$，处理 $B$ 个 Token）：</p>
+<ol>
+<li><strong>前向传播（Forward）</strong>：输出矩阵每个元素需做 $d_{\text{in}}$ 次乘加（FMA = 2 FLOPs），共 $2 B d_{\text{in}} d_{\text{out}} = 2 n B$ FLOPs；</li>
+<li><strong>反向传播——对输入激活求导</strong>：$\frac{\partial \mathcal{L}}{\partial X} = \frac{\partial \mathcal{L}}{\partial Y} W^\top$，维度 $(B \times d_{\text{out}}) \times (d_{\text{out}} \times d_{\text{in}})$，共 $2 n B$ FLOPs；</li>
+<li><strong>反向传播——对权重求梯度</strong>：$\frac{\partial \mathcal{L}}{\partial W} = X^\top \frac{\partial \mathcal{L}}{\partial Y}$，维度 $(d_{\text{in}} \times B) \times (B \times d_{\text{out}})$，共 $2 n B$ FLOPs。</li>
+</ol>
+<p>将所有线性层求和（序列长度 $S \ll 6d$ 时，Attention 二次项 $O(L S^2 d)$ 相比线性项 $6ND$ 较小；长序列下则需额外加上注意力项 $12 L S d$ 每 Token）：
+\[C_{\text{step}} \approx (2 + 2 + 2) N \cdot D_{\text{step}} = 6 N D_{\text{step}}\]</p>
+<p><strong>系统补充</strong>：若开启全层 <strong>Activation Checkpointing（重计算）</strong> 以换取显存，反向前需重跑一次前向传播，GPU 实际执行的硬件 FLOPs 为 $8ND$，但业界计算 <strong>MFU（Model FLOPs Utilization）</strong> 统一以有效算法 FLOPs $6ND$ 作为分子：
+\[\text{MFU} = \frac{6 N \cdot \text{TPS}_{\text{GPU}}}{F_{\text{peak}}}\]
+其中 $\text{TPS}_{\text{GPU}}$ 为单卡每秒处理 Token 数，$F_{\text{peak}}$ 为单卡 BF16 稠密 Tensor Core 理论峰值算力（H100 SXM 为 $989\text{ TFLOPS}$）。</p>
+</div></details>
+<p>给定集群卡数 $G$ 与单卡实测吞吐 $\text{TPS}_{\text{GPU}}$，单次消融实验的墙钟时间与 GPU 小时预算为：</p>
+<p>\[T_{\text{wall}} = \frac{D}{G \cdot \text{TPS}_{\text{GPU}}}, \qquad \text{GPU-Hours} = G \cdot \frac{T_{\text{wall}}}{3600} = \frac{D}{3600 \cdot \text{TPS}_{\text{GPU}}}\]</p>
+<h4>实战核对：SmolLM3 1B 消融 YAML 配置逐项验算</h4>
+<p>回到原文给出的 Nanotron 1B 基线 YAML：</p>
+<ul>
+<li>
+<p><strong>并行配置</strong>：<code>dp=8, tp=1, pp=1</code>（1B 参数量 + AdamW FP32 状态总显存轻松装入单张 80GB H100，无需引入 TP/PP 通信开销）；</p>
+</li>
+<li>
+<p><strong>全局批大小（GBS）精确核算</strong>：
+\[\text{GBS} = \text{dp} \times \text{grad\_acc} \times \text{MBS} \times S = 8 \times 16 \times 3 \times 4096 = 1{,}572{,}864\text{ tokens/step} \approx 1.57\text{M tokens}\]</p>
+<ul>
+<li>按 YAML 注释 <code>train_steps: 20000</code> 计算：$20{,}000 \times 1.5729\text{M} = \mathbf{31.46\text{B tokens}}$（对应 30B 级短程消融）；</li>
+<li>按正文主力配置 <code>45B tokens</code> 计算：需约 $28{,}610$ 步（比 1.24B–1.7B 模型的 Chinchilla 最优点 $D \approx 20N \approx 25\text{B}\text{--}35\text{B}$ 刻意略高，以换取更低方差的评测信号）；</li>
+</ul>
+</li>
+<li>
+<p><strong>墙钟时间与 MFU 核对</strong>（8×H100，实测 $\text{TPS}_{\text{GPU}} = 42{,}000\text{ tok/s}$）：
+\[T_{\text{wall}} = \frac{45 \times 10^9}{8 \times 42{,}000} \approx 133{,}929\text{ s} \approx \mathbf{37.2\text{ 小时（1.55 天）}}\]
+\[\text{GPU-Hours} = 8 \times 37.2 \approx \mathbf{298\text{ GPU-h}}\]
+\[\text{MFU}_{1\text{B}} = \frac{6 \times 1.236 \times 10^9 \times 42{,}000}{989 \times 10^{12}} \approx \mathbf{31.5\%}\]
+<em>(注：1B 模型矩阵维度 $d=2048$ 偏窄，且 $128\text{k}$ 大词表 LM Head 占比较高，在 H100 上取得约 $31.5\%$ MFU 属于典型真实工程表现。)</em></p>
+</li>
+<li>
+<p><strong>优化器与调度核对</strong>：AdamW（$\beta_1=0.9, \beta_2=0.95, \epsilon=10^{-8}$，梯度裁剪 <code>clip_grad=1.0</code>），峰值学习率 $5\times 10^{-4}$，线性预热 2,000 步（占 10%），余弦衰减 18,000 步至 $5\times 10^{-5}$（峰值 10%）。</p>
+</li>
+<li>
+<p><strong>固定架构消融数据配比</strong>：<code>70% FineWeb-Edu</code>（通用英文）+ <code>20% Stack-Edu-Python</code>（代码）+ <code>10% FineMath-3plus</code>（数学）。架构消融锁死该配比，数据消融则锁死 <code>model</code> 与 <code>optimizer</code> 仅变动 <code>data_stages</code>。</p>
+</li>
+</ul>
+<details class="problem-details"><summary>自测思考题：SmolLM3 3B 主训练（384×H100，30 天，11T Tokens）的总 FLOPs 与端到端有效 MFU 是多少？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<ol>
+<li><strong>总有效计算量</strong>：
+\[C = 6 N D \approx 6 \times (3 \times 10^9) \times (11 \times 10^{12}) = 1.98 \times 10^{23}\text{ FLOPs} \quad (\approx 198\text{ ZFLOPs})\]</li>
+<li><strong>总 GPU-Hours</strong>：$384 \times 30 \times 24 = 276{,}480\text{ GPU-h}$；</li>
+<li><strong>含偶发停机摊销后的端到端平均单卡吞吐</strong>：
+\[\overline{\text{TPS}}_{\text{GPU}} = \frac{11 \times 10^{12}}{276{,}480 \times 3600} \approx 11{,}052\text{ tok/s/GPU}\]</li>
+<li><strong>端到端有效 MFU</strong>（含集群停机、Checkpoint 与重启折损）：
+\[\text{MFU}_{\text{e2e}} = \frac{6 \times 3 \times 10^9 \times 11{,}052}{989 \times 10^{12}} \approx 20.1\%\]
+可见在百卡级长程训练中，除了内核级 MFU，<strong>Goodput（有效训练时间占比、Checkpoint 开销与故障恢复速度）</strong>同样对端到端吞吐具有决定性影响——这正是我们在 Part 8–9 基础设施章节重点深挖的主题。</li>
+</ol>
+</div></details>
+<h2 id="四早期评测的信噪比snr工程">四、早期评测的信噪比（SNR）工程</h2>
+<h3 id="41-为什么只看训练-loss会误导决策">4.1 为什么“只看训练 Loss”会误导决策？</h3>
+<p>训练 Loss 平滑下降且无 Spike 是健康训练的<strong>必要条件</strong>，但在以下四种场景下绝非<strong>充分条件</strong>：</p>
+<ol>
+<li><strong>跨数据集熵差异</strong>：Wikipedia 语料风格高度规整、条件熵低，其验证 Loss 天然低于复杂网页语料，但纯训 Wikipedia 会产出一个泛化极差的偏科模型；</li>
+<li><strong>跨分词器不可比</strong>：不同 Tokenizer 的词表大小与压缩率（Bytes/Token）不同，单 Token 交叉熵损失的度量单位根本不一致（若要跨分词器比较，必须换算为每字节比特数 BPB，详见 Part 3）；</li>
+<li><strong>细分能力被均值淹没</strong>：数学推理、代码合成或长距离检索在全局 Token 分布中占比极低，其性能退化会被海量普通自然语言 Token 的平均 Loss 完全掩盖；</li>
+<li><strong>收敛后的隐式偏置（Implicit Bias）</strong>：Liu et al.（2022）证明，即便预训练 Loss 趋近平台期，下游任务泛化性能依然可能因优化轨迹的隐式正则化而持续改善。</li>
+</ol>
+<h3 id="42-高信噪比基准的四项统计学判据与任务形式数学">4.2 高信噪比基准的四项统计学判据与任务形式数学</h3>
+<p>依据 FineTasks 与 FineWeb2 的系统性研究，用于消融决策的下游评测必须同时满足：</p>
+<ol>
+<li><strong>单调性（Monotonicity）</strong>：得分随训练 Token 数单调递增；</li>
+<li><strong>低噪声（Low Noise）</strong>：相同配置换不同随机种子时，得分标准差足够小；</li>
+<li><strong>高于随机基线（Above-Random）</strong>：在消融预算区间内即能明显脱离随机猜测平台；</li>
+<li><strong>排序一致性（Ranking Consistency）</strong>：早期消融得出的方案优劣排位与后期大规模训练结果一致。</li>
+</ol>
+<h4>三种评测形式（CF vs MCF vs FG）的系统对比</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>任务形式</th>
+<th>提示词构造方式</th>
+<th>打分机制</th>
+<th>早期消融适用性</th>
+<th>适用阶段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>CF（Cloze Formulation，完形填空）</strong></td>
+<td>Prompt 仅含题干，<strong>不列选项字母</strong></td>
+<td>分别计算各候选答案续写的对数似然</td>
+<td>✅ <strong>极佳早期信号</strong>（无需指令格式对齐能力）</td>
+<td><strong>小规模预训练消融首选</strong></td>
+</tr>
+<tr>
+<td><strong>MCF（Multiple Choice Format，显式多选）</strong></td>
+<td>Prompt 显式列出 <code>A/B/C/D</code> 选项</td>
+<td>比较 <code>A/B/C/D</code> 单个选项 Token 的概率</td>
+<td>⚠️ 早期长期停留在随机水平（存在 Loss 相变阈值）</td>
+<td><strong>主训练中后期接入</strong></td>
+</tr>
+<tr>
+<td><strong>FG（Free-form Generation，自由生成）</strong></td>
+<td>Prompt 含题干（或 Few-shot 示例）</td>
+<td>贪心解码完整输出 + 规则/代码单测判分</td>
+<td>❌ 小模型短训难度过高（1B 略去，3B 仅用于数学/代码）</td>
+<td><strong>3B 消融 &amp; 后训练主力</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么 CF 必须按字符数归一化（Character-Length Normalization）？</strong></p>
+<p>在 CF 评测中，候选答案 $c \in \mathcal{C}$ 的原始联合对数似然 $\sum_{t=1}^{|c|_{\text{tok}}} \log P_\theta(w_t \mid x, w_{<t})$ 是若干个负数之和——<strong>答案越长，累加的负项越多，似然值天然越低</strong>，导致模型严重偏袒短选项。SmolLM3 采用按<strong>字符长度 $|c|_{\text{char}}$</strong> 归一化的判别准则：</p>
+<p>\[\hat{y} = \arg\max_{c \in \mathcal{C}} \; \frac{1}{|c|_{\text{char}}} \sum_{t=1}^{|c|_{\text{tok}}} \log P_\theta(w_t \mid x, w_{<t})\]</p>
+<blockquote>
+<p><strong>工程细节</strong>：相比按 Token 数 $|c|_{\text{tok}}$ 归一化，按<strong>字符数 $|c|_{\text{char}}$</strong> 归一化对不同分词器的切分粒度完全不变（Tokenizer-Invariant），在分词器消融时尤为关键。</p>
+</blockquote>
+<p><strong>MMLU MCF 的涌现相变阈值</strong>：OLMES（Gu et al., 2025）发现 7B 模型需训练至 ~500B tokens 才在 MMLU MCF 上摆脱 25% 随机猜测；SmolLM2（1.7B）则要等到 <strong>6T tokens</strong> 之后才跨越该拐点。Du et al.（2025）指出，其本质并非“参数量魔法”，而是<strong>预训练交叉熵 Loss 跌破特定临界阈值</strong>时，模型才足以把题干语义映射到 <code>A/B/C/D</code> 选项符号上。</p>
+<h3 id="43-smollm3-消融评测套件与抽样方差核算">4.3 SmolLM3 消融评测套件与抽样方差核算</h3>
+<p>SmolLM3 基于 <a href="https://github.com/huggingface/lighteval">LightEval</a> 构建了如下消融评测矩阵（沿用 FineWeb 套件但<strong>剔除了噪声过大的 SIQA</strong>；为提速，多选类基准每项抽样 $n = 1{,}000$ 题并以 CF 打分；GSM8K、HumanEval 与长上下文 RULER 在 3B 消融中全量评测、在 1B 中略去）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>评测基准</th>
+<th>能力领域</th>
+<th>任务类型</th>
+<th>全量题数</th>
+<th>消融执行策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MMLU</td>
+<td>57 学科综合知识</td>
+<td>多项选择（CF）</td>
+<td>14k</td>
+<td>抽样 1,000 题</td>
+</tr>
+<tr>
+<td>ARC</td>
+<td>中小学科学推理</td>
+<td>多项选择（CF）</td>
+<td>7k</td>
+<td>抽样 1,000 题</td>
+</tr>
+<tr>
+<td>HellaSwag</td>
+<td>日常情境叙事补全</td>
+<td>多项选择（CF）</td>
+<td>10k</td>
+<td>抽样 1,000 题</td>
+</tr>
+<tr>
+<td>WinoGrande</td>
+<td>代词指代消歧</td>
+<td>二选一（CF）</td>
+<td>1.7k</td>
+<td>抽样 1,000 题</td>
+</tr>
+<tr>
+<td>CommonSenseQA</td>
+<td>日常概念常识</td>
+<td>多项选择（CF）</td>
+<td>1.1k</td>
+<td>抽样 1,000 题</td>
+</tr>
+<tr>
+<td>OpenBookQA</td>
+<td>基础科学推理</td>
+<td>多项选择（CF）</td>
+<td>500</td>
+<td>全量 500 题</td>
+</tr>
+<tr>
+<td>PIQA</td>
+<td>物理常识推理</td>
+<td>二选一（CF）</td>
+<td>1.8k</td>
+<td>抽样 1,000 题</td>
+</tr>
+<tr>
+<td>GSM8K</td>
+<td>小学数学应用题</td>
+<td>自由生成（FG）</td>
+<td>1.3k</td>
+<td>3B 全量 / 1B 略去</td>
+</tr>
+<tr>
+<td>HumanEval</td>
+<td>Python 函数合成</td>
+<td>自由生成（FG）</td>
+<td>164</td>
+<td>3B 全量 / 1B 略去</td>
+</tr>
+</tbody>
+</table></div>
+<p>你可以通过下方的 Hugging Face 交互数据浏览器直接检视各基准的原始题干与答案格式：</p>
+<iframe src="https://huggingface.co/datasets/HuggingFaceTB/llm-benchmarks-viewer/embed/viewer/default/mmlu" class="card card--p0" frameborder="0" width="100%" height="450px"></iframe>
+<details class="problem-details"><summary>统计推导：每项基准只抽样 1,000 题，会引入多大的评测噪声？</summary><div class="details-body"><p>将单题答对与否建模为独立伯努利变量 $\text{Bernoulli}(p)$，在 $n = 1{,}000$ 道题上的样本均值标准误（Standard Error）为：
+\[\text{SE}(p) = \sqrt{\frac{p(1-p)}{n}}\]</p>
+<p>当准确率 $p \approx 0.50$（方差最坏情形）时：
+\[\text{SE}(0.50) = \sqrt{\frac{0.25}{1000}} \approx \mathbf{1.58\%}\]</p>
+<p>对于 OpenBookQA（$n = 500$），单基准标准误更达 $\sqrt{0.25/500} \approx \mathbf{2.24\%}$。</p>
+<p><strong>工程推论</strong>：</p>
+<ol>
+<li>在单个 1,000 题基准上，$0.5\% \sim 1.0\%$ 的分差完全落在 $1\sigma$ 抽样噪声带内，<strong>切勿凭单基准微弱起伏下结论</strong>；</li>
+<li>将 7 个独立多选基准聚合求平均后，有效样本量提升至 $\sim 6{,}500$ 题，均值标准误压缩至 $\approx 0.6\%$，信噪比显著改善；</li>
+<li>当两个候选方案的核心聚合分差非常接近（如 $< 0.5\%$）时，必须通过<strong>不同随机种子（Multi-Seed）重复运行</strong>来量化训练随机性方差。</li>
+</ol>
+</div></details>
+<h2 id="五全周期算力账本研发与排障为何超过主训练的一半">五、全周期算力账本：研发与排障为何超过主训练的一半？</h2>
+<p>许多团队在申请集群预算时，只用 $6ND$ 估算一次主训练的 GPU-Hours，最终在项目中途弹尽粮绝。SmolLM3 公开的完整预训练算力账单提供了极具警醒意义的行业基准：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>占用 GPU 数</th>
+<th>墙钟天数</th>
+<th>GPU 小时</th>
+<th>占总预算比例</th>
+<th>占主训练比例</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主预训练运行（含偶发停机）</td>
+<td>384</td>
+<td>30</td>
+<td>276,480</td>
+<td>63.16%</td>
+<td>100.0%</td>
+</tr>
+<tr>
+<td>预训练阶段消融（~20 天累计）</td>
+<td>192</td>
+<td>15</td>
+<td>69,120</td>
+<td>15.79%</td>
+<td>25.0%</td>
+</tr>
+<tr>
+<td>Mid-training 阶段消融</td>
+<td>192</td>
+<td>10</td>
+<td>46,080</td>
+<td>10.53%</td>
+<td>16.7%</td>
+</tr>
+<tr>
+<td>意外扩展故障重启与排障</td>
+<td>384 / 192</td>
+<td>3 / 4</td>
+<td>46,080</td>
+<td>10.53%</td>
+<td>16.7%</td>
+</tr>
+<tr>
+<td><strong>合计（不含评测）</strong></td>
+<td>-</td>
+<td>-</td>
+<td><strong>437,760</strong></td>
+<td><strong>100.0%</strong></td>
+<td><strong>158.3%</strong></td>
+</tr>
+<tr>
+<td><em>附加：全流程评测（估算）</em></td>
+<td><em>单卡/8卡</em></td>
+<td><em>贯穿全程</em></td>
+<td><em>&lt; 10,000</em></td>
+<td><em>~2.2%</em></td>
+<td><em>~3.6%</em></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键工程洞见</strong>：</p>
+<ul>
+<li><strong>隐藏的冰山</strong>：SmolLM3 累计跑了超过 <strong>100 组消融实验</strong>，消融 + 排障合计消耗 <strong>161,280 GPU 小时</strong>，高达主训练算力（276,480 GPU-h）的 <strong>58.3%</strong>；</li>
+<li><strong>评测不是免费的</strong>：每 10B tokens 在 11T 全程上跑一次全量评测（1,100 次检查点 × 1.5h/GPU），外加长上下文单次 8 GPU × 1h，总评测开销接近 10,000 GPU-h；</li>
+<li><strong>看穿“560 万美元”表象</strong>：DeepSeek-V3 广为流传的 <strong>560 万美元</strong>仅对应<strong>最后一次成功主训练</strong>的账面算力成本；对于具备重大架构原创性的前沿模型，水面之下的消融、探索性失败实验与系统排障成本必然远高于单次主训练；</li>
+<li><strong>团队预算规划经验公式</strong>：若复用成熟配方，总算力应按主训练的 <strong>$1.3\times \sim 1.5\times$</strong> 预留；若涉及架构创新或冲击 SOTA，务必按 <strong>$1.6\times \sim 2.0\times$</strong> 以上预留消融与容错缓冲。</li>
+</ul>
+<h2 id="六高可靠实验交战规则rules-of-engagement">六、高可靠实验交战规则（Rules of Engagement）</h2>
+<blockquote>
+<p><strong>一句话总结（TL;DR）</strong>：<strong>保持偏执（Be paranoid）</strong>——一旦跑通可靠基线，绝不允许任何未经测试的变更静默合入。</p>
+</blockquote>
+<p>下表将原文的四条实验交战规则转化为团队可直接落地的工程检查清单（SOP）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>交战规则</th>
+<th>典型翻车场景</th>
+<th>强制工程落地方案</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1. 启动前验证评测套件</strong></td>
+<td>GSM8K 答案提取正则漏匹配 <code>\boxed{}</code> 或 Prompt 少一个换行符，导致全员对着错误指标调参一周</td>
+<td>开训前先用评测套件跑一遍公开基线（如 Llama 3.2 / SmolLM2），<strong>逐项对齐官方报告分数</strong>；生成式基准（GSM8K / HumanEval）必须人工肉眼抽检样本 Prompt 与提取结果</td>
+</tr>
+<tr>
+<td><strong>2. 测试每一处微小变更</strong></td>
+<td>顺手升级 PyTorch / FlashAttention / Transformers 小版本或“只改了两行代码”，悄悄引入精度偏移或显存回归</td>
+<td>锁定容器镜像与依赖哈希；任何 PR 或依赖升级必须跑通<strong>核心路径单元测试 + 短程 Loss 曲线回归比对</strong>（参考 Elana Simon 的 PyTorch 排障案例）</td>
+</tr>
+<tr>
+<td><strong>3. 单变量控制原则</strong></td>
+<td>同时把 MHA 改成 GQA、换了学习率并调了数据配比，指标涨了却说不清归因，甚至掩盖了某项负优化</td>
+<td>每组实验只改 YAML 中一个字段（<code>model</code> / <code>optimizer</code> / <code>data_stages</code>）；确认净收益后再逐项叠加复测</td>
+</tr>
+<tr>
+<td><strong>4. 保证足量 Token 与评测覆盖</strong></td>
+<td>为省算力只跑 5B tokens 或只盯 1 个基准，追逐随机噪声做出错误架构决策</td>
+<td>1B 代理模型至少训练至高于 Chinchilla 最优点（如 30B–45B tokens）；覆盖知识、推理、常识、数学、代码多维套件，分差接近时补跑多随机种子</td>
+</tr>
+</tbody>
+</table></div>
+<details class="problem-details"><summary>自测思考题：团队想把基线的 Tied Embeddings 改为 Untied Embeddings，同时把学习率从 5e-4 提高到 8e-4，在 1B 模型上跑 10B tokens 并仅看训练 Loss。请指出该消融方案中的 4 处工程缺陷！</summary><div class="details-body"><p><strong>参考诊断</strong>：</p>
+<ol>
+<li><strong>违反单变量控制</strong>：同时改动了架构（Untied Embeddings）与优化超参（Peak LR），无法区分最终差异归因于哪一项；</li>
+<li><strong>违反等参量公平对比</strong>：在 $V=128{,}256, d=2048$ 下，取消 Tied Embeddings 会使参数量净增 $262.7\text{M}$（增幅高达 $21.3\%$），此时即便指标上升，也可能只是“模型变大了”而非 Untied 本身更优，应同步调整层数或隐藏维度配平参数量（或采用 Iso-FLOP 预算）；</li>
+<li><strong>训练 Token 数严重不足</strong>：10B tokens 远低于 1.2B–1.5B 模型的 Chinchilla 最优点（~25B–35B），且处于下游能力尚未充分分化的早期高噪声区，难以可靠外推；</li>
+<li><strong>评测维度单一</strong>：仅看预训练 Loss 无法捕捉不同组件对知识记忆、推理与下游泛化的结构性影响，必须接入满足四项原则的 CF 下游评测套件。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../index.html"><span class="pager-dir">← 上一章 (Part 0)</span><span class="pager-title">总览与训练指南针</span></a>
+        <a class="pager-card next" href="../architecture-design/"><span class="pager-dir">下一章 (Part 2) →</span><span class="pager-title">架构设计 I：注意力与位置</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一经验主义与基线选择为什么不从零设计架构">一、经验主义与基线选择：为什么不从零设计架构？</a></li><li class="toc-h3"><a href="#11-直觉失效案例为什么-arxiv-高质量语料在小模型上反而掉点">1.1 直觉失效案例：为什么 arXiv “高质量语料”在小模型上反而掉点？</a></li><li class="toc-h3"><a href="#12-基线模型选型矩阵20252026-主流谱系">1.2 基线模型选型矩阵（2025–2026 主流谱系）</a></li><li class="toc-h3"><a href="#13-去风险化derisking的增量演进策略">1.3 去风险化（Derisking）的增量演进策略</a></li><li class="toc-h2"><a href="#二训练框架的系统级评估与选型陷阱">二、训练框架的系统级评估与选型陷阱</a></li><li class="toc-h3"><a href="#四大主流分布式预训练框架系统对比">四大主流分布式预训练框架系统对比</a></li><li class="toc-h2"><a href="#三消融实验数学底座参数拆解6nd-与-gpu-hour-预算">三、消融实验数学底座：参数拆解、$6ND$ 与 GPU-Hour 预算</a></li><li class="toc-h3"><a href="#31-两种缩放代理策略与非对称外推律">3.1 两种缩放代理策略与非对称外推律</a></li><li class="toc-h3"><a href="#32-稠密-transformer-参数量精确拆解与公平对比原则">3.2 稠密 Transformer 参数量精确拆解与公平对比原则</a></li><li class="toc-h3"><a href="#33-核心算力公式c-approx-6nd-与消融-gpu-hour-精确核算">3.3 核心算力公式：$C \approx 6ND$ 与消融 GPU-Hour 精确核算</a></li><li class="toc-h2"><a href="#四早期评测的信噪比snr工程">四、早期评测的信噪比（SNR）工程</a></li><li class="toc-h3"><a href="#41-为什么只看训练-loss会误导决策">4.1 为什么“只看训练 Loss”会误导决策？</a></li><li class="toc-h3"><a href="#42-高信噪比基准的四项统计学判据与任务形式数学">4.2 高信噪比基准的四项统计学判据与任务形式数学</a></li><li class="toc-h3"><a href="#43-smollm3-消融评测套件与抽样方差核算">4.3 SmolLM3 消融评测套件与抽样方差核算</a></li><li class="toc-h2"><a href="#五全周期算力账本研发与排障为何超过主训练的一半">五、全周期算力账本：研发与排障为何超过主训练的一半？</a></li><li class="toc-h2"><a href="#六高可靠实验交战规则rules-of-engagement">六、高可靠实验交战规则（Rules of Engagement）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

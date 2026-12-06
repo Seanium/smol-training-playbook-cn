@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>预训练数据策展的艺术：SmolLM3 三阶段数据配比 · 完整译文版 · Smol Training Playbook</title>
+  <meta name="description" content="多领域数据混合、数学/代码配比消融与 11T Token 三阶段退火课程" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Smol Training Playbook<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/data-curation/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">原版 Space ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/smol-training-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">战略与消融基线</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>总览与训练指南针</span></a>
+<a class="nav-link" href="../small-ablations/"><span class="nav-part">P1</span><span>从小规模消融出发</span></a>
+<div class="sidebar-group-title">模型架构与数据</div>
+<a class="nav-link" href="../architecture-design/"><span class="nav-part">P2</span><span>架构设计 I：注意力与位置</span></a>
+<a class="nav-link" href="../architecture-tok-opt/"><span class="nav-part">P3</span><span>架构设计 II：分词与优化器</span></a>
+<a class="nav-link active" href="../data-curation/"><span class="nav-part">P4</span><span>预训练数据策展艺术</span></a>
+<div class="sidebar-group-title">预训练与后训练</div>
+<a class="nav-link" href="../training-marathon/"><span class="nav-part">P5</span><span>预训练马拉松与排障</span></a>
+<a class="nav-link" href="../post-training-sft/"><span class="nav-part">P6</span><span>后训练 I：评测与 SFT</span></a>
+<a class="nav-link" href="../post-training-rl/"><span class="nav-part">P7</span><span>后训练 II：偏好优化与 RL</span></a>
+<div class="sidebar-group-title">集群基础设施与总结</div>
+<a class="nav-link" href="../infra-gpu-networking/"><span class="nav-part">P8</span><span>基础设施 I：GPU 与网络</span></a>
+<a class="nav-link" href="../infra-resilience-throughput/"><span class="nav-part">P9</span><span>基础设施 II：存储与容错</span></a>
+<a class="nav-link" href="../conclusion-references/"><span class="nav-part">P10</span><span>总结与参考文献</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 4 · 完整译文版</div>
+        <h1 class="chapter-title">预训练数据策展的艺术：SmolLM3 三阶段数据配比</h1>
+        <p class="chapter-subtitle">多领域数据混合、数学/代码配比消融与 11T Token 三阶段退火课程</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">Hugging Face SmolLM 团队 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/data-curation/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="数据策展的艺术">数据策展的艺术</h2>
+<p>试想这样一个场景：你花了数周时间精心打磨模型架构、反复调优超参数，并搭建起一套极其稳健的训练基础设施。模型训练的损失曲线完美收敛，然而到了实测阶段却发现——它写不出连贯的代码、连基础数学题都频频出错，甚至在输出到一半时莫名其妙地切换语种。究竟哪里出了问题？</p>
+<p>答案往往藏在数据里。尽管我们常常痴迷于炫酷的架构创新与大规模超参数扫描，但真正决定一个模型究竟是“切实可用”还是“又一次昂贵的实验”的，往往是数据策展（Data Curation）。</p>
+<p>如果说模型架构决定了模型<strong>如何</strong>学习，那么数据就决定了模型<strong>学习什么</strong>——再充沛的算力、再精细的优化器调参，也无法弥补训练内容本身的偏差。这正是“随意抓取的原始网页”与“精心策展、能真正教会目标技能的高质量数据集”之间的本质差距。不过，把训练数据做好并不只是手握一批优质数据集那么简单，更核心的在于构建恰当的<strong>数据配比（Mixture）</strong>：在彼此冲突的目标之间取得平衡（例如极强的英文能力 vs. 稳健的多语言能力），并精细调节各类数据的比例，使其与既定的性能目标高度对齐。这一过程与其说是在寻找一个放之四海皆准的“最优配比”，不如说是围绕正确的问题制定出可落地的实验方案：</p>
+<ul>
+<li>我们希望模型擅长哪些能力？</li>
+<li>每个领域最优质的数据集分别是什么，又该如何将它们混合？</li>
+<li>面向目标训练规模，我们手头的高质量数据是否足够充足？</li>
+</ul>
+<p>本章将结合原则性的方法论、严谨的消融实验以及一点点工程“炼丹”经验，带你理清上述问题，将一堆各自优秀的数据集打磨成一套真正出色的预训练混合配方。</p>
+<h3 id="什么是好的数据配比为什么它如此重要">什么是好的数据配比，为什么它如此重要？</h3>
+<p>我们对大语言模型寄予厚望：它既要能帮我们编写代码、提供建议、回答几乎任何领域的知识问答，还要能调用工具完成复杂任务。然而，互联网网页这类体量庞大的通用预训练数据源，并不足以覆盖上述任务所需的全部知识与能力。因此，近年来的模型普遍额外引入了面向特定领域的专用预训练数据集，例如数学与代码语料。过去我们在从零构建数据集方面做过大量工作，但在 SmolLM3 项目中，我们主要复用已有的公开优质数据集。（如果你想深入了解数据集从零构建的方法，可以参阅我们关于构建 <a href="https://huggingface.co/spaces/HuggingFaceFW/blogpost-fineweb-v1">FineWeb 与 FineWeb-Edu</a>、<a href="https://arxiv.org/abs/2506.20920">FineWeb2</a> 以及 <a href="https://arxiv.org/abs/2502.02737">Stack-Edu 与 FineMath</a> 的技术报告。）</p>
+<h4>数据配比的反直觉本质</h4>
+<p>如果你是第一次接触语言模型训练，寻找一个好的数据配比听起来似乎顺理成章：明确目标能力、为每个领域搜集高质量数据集，然后把它们拼在一起即可。但现实远比这复杂，因为不同领域之间会相互争夺有限的训练预算。当你希望强化某项特定能力（例如代码生成）时，很自然会倾向于调高相关数据（如源代码）的权重；然而，调高某一个数据源的权重，就必然隐式压低了其他所有数据源的占比，从而可能损害模型在其他场景下的表现。因此，在多源数据上开展训练，本质上是在各项下游能力之间寻找某种平衡点。</p>
+<p>此外，在所有这些数据源与领域内部，通常都存在一小部分“高质量”子集，它们对提升语言模型能力的贡献尤为突出。那为什么不直接扔掉所有低质量数据，只用最高质量的那部分来训练呢？对于像 SmolLM3 这样拥有 11T tokens 大规模训练预算的模型而言，如此极端的过滤会导致同一批数据被反复训练许多轮。先前的研究已经表明，这种过度重复训练会带来负面影响<button type="button" class="fn-ref" id="fnref-1" data-fn="1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> Muennighoff et al. (2025), <em>Scaling Data-Constrained Language Models</em>, <a href="https://arxiv.org/abs/2305.16264">arXiv:2305.16264</a></span>。因此，理想情况下我们应当能够同时善用高质量与相对低质量的数据，在整体上实现模型性能的最大化。</p>
+<p>为了在各数据源之间取得平衡并确保高质量数据的有效供给，我们必须精心设计<strong>数据配比（Mixture）</strong>——即来自各个数据源的训练文档所占的相对比例。由于语言模型在任意特定任务或领域上的表现，在很大程度上取决于它在训练中见过多少与之相关的数据，调节混合权重便成为平衡模型跨领域能力最直接的杠杆。而由于这些权衡高度依赖具体模型规模且难以凭直觉预测，系统性的消融实验不可或缺。</p>
+<p>不仅如此，数据配比在整个训练过程中也并非一成不变。随着训练推进动态调整配比——即我们所说的<strong>多阶段训练（Multi-Stage Training）</strong>或<strong>课程训练（Curriculum Training）</strong>——能让我们更高效地同时利用高质量数据与低质量数据。</p>
+<h4>训练课程的演进</h4>
+<p>在大语言模型训练的早期阶段，行业通行做法是在整个训练周期中固定使用单一的静态数据配比；诸如 GPT-3 以及早期版本的 Llama，都是从头到尾采用同一套混合比例。而近年来，社区逐渐转向了多阶段训练范式<button type="button" class="fn-ref" id="fnref-2" data-fn="2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> Allal et al. (2025), <em>SmolLM2: When Smol Goes Big — Data-Centric Training of a Small Language Model</em>, <a href="https://arxiv.org/abs/2502.02737">arXiv:2502.02737</a></span>，即在训练的不同阶段动态演进数据配比。其核心动机在于：语言模型的最终行为表现，会在很大程度上受到训练后期所见数据的强烈影响<button type="button" class="fn-ref" id="fnref-3" data-fn="3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> Chen et al. (2025), <em>Scaling Laws for Predicting Downstream Performance in LLMs</em>, <a href="https://arxiv.org/abs/2410.08527">arXiv:2410.08527</a></span>。这一规律催生出一条极具实操价值的策略：在训练早期提高体量充裕数据源的权重，而在训练末期集中混入体量更小但质量更高的数据源。</p>
+<p>一个常见的问题是：该如何决定何时切换数据配比？虽然不存在放之四海皆准的硬性规则，但我们通常遵循以下两条原则：</p>
+<ol>
+<li><strong>性能驱动的干预（Performance-driven interventions）：</strong> 持续监控关键基准测试上的评测指标，针对暴露出的特定能力瓶颈动态调整数据配比。例如，当其他能力仍在稳步攀升、唯独数学指标出现平台期时，这就是一个明确信号，提示我们需要引入更高质量的数学数据。</li>
+<li><strong>将高质量数据留给后期阶段（Reserve high-quality data for late stages）：</strong> 体量精小、质量极高的数学和代码数据集，在退火阶段（Annealing Phase，即伴随学习率衰减的最终阶段）引入时，能发挥出最大的性能增益。</li>
+</ol>
+<p>既然我们已经厘清了为何数据配比至关重要以及多阶段课程的运作逻辑，接下来就来探讨如何系统性地调优这两者。</p>
+<h3 id="消融实验设计如何系统性地测试数据配方">消融实验设计：如何系统性地测试数据配方</h3>
+<p>在测试数据配比时，我们的整体方法与开展架构消融实验类似，但有一个关键区别：<strong>我们尽量在目标模型规模上直接运行数据消融</strong>。小模型与大模型的参数容量截然不同——例如，体量很小的模型可能难以同时承载多种语言，而更大的模型则能够在不牺牲其他能力的前提下顺利吸收多语言语料。因此，如果在过小的模型规模上做数据配比消融，很容易对最优混合比例得出错误结论。</p>
+<p>在 SmolLM3 项目中，我们直接在 3B 模型上开展了核心数据消融，采用 50B 和 100B tokens 的较短训练周期。与此同时，我们还引入了另一种消融范式：<strong>退火实验（Annealing Experiments）</strong>。与每次都从零初始化开始训练不同，我们从主训练流程中取出一个中间 Checkpoint（例如训练至 7T tokens 时的权重），随后换用修改后的数据配比继续训练。这种被 SmolLM2、Llama 3 和 OLMo 2 等近期工作广泛采用的方法，使我们能够高效验证多阶段训练中的数据配比变更。在评测侧，我们在标准英文评测集的基础上扩展加入了多语言基准任务，从而能够准确评估不同语种比例之间的性能权衡。</p>
+<figure class="book-figure plotly-embed"><iframe src="../embeds/e35_ablation-study.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>从零开始的消融实验（左）与基于中间 Checkpoint 的退火消融实验对比主预训练曲线（右）</figcaption></figure>
+<p>近期学术界也提出了多种用于自动寻找最优数据配比的方法，例如：</p>
+<ul>
+<li><strong>DoReMi</strong><button type="button" class="fn-ref" id="fnref-4" data-fn="4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> Xie et al. (2023), <em>DoReMi: Optimizing Data Mixtures Speeds Up Language Model Pretraining</em>, <a href="https://arxiv.org/abs/2305.10429">arXiv:2305.10429</a></span>：利用一个小型代理模型学习各领域权重，以最小化验证集损失。</li>
+<li><strong>RHO-LOSS</strong><button type="button" class="fn-ref" id="fnref-5" data-fn="5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> Mindermann et al. (2022), <em>Prioritized Training on Points that are Learnable, Worth Learning, and Not Yet Learnt</em>, <a href="https://arxiv.org/abs/2206.07137">arXiv:2206.07137</a></span>：基于留出集损失（Holdout Loss）对单条训练样本进行筛选，优先训练那些“可学习、与任务相关且模型尚未掌握”的样本。</li>
+<li><strong>RegMix</strong><button type="button" class="fn-ref" id="fnref-6" data-fn="6">[6]</button><span class="fn-inline" id="fn-inline-6" hidden><strong>[注 6]</strong> Liu et al. (2025), <em>RegMix: Data Mixture as Regression for Language Model Pre-training</em>, <a href="https://arxiv.org/abs/2407.01492">arXiv:2407.01492</a></span>：通过正则化回归方法确定最优数据混合比例，以在多项评测目标与多个数据领域之间取得平衡。</li>
+</ul>
+<p>我们在过往项目中也曾尝试过 DoReMi 和 RHO-LOSS，但发现它们往往会收敛到与各数据集原始体量大致相当的自然分布——本质上只是在建议“哪个数据集更大，就多用哪个”。尽管这类方法在理论上颇具吸引力，但在我们的实际训练场景下，它们的表现并未超越精心设计的人工消融。当前主流的 SOTA 模型依然依赖通过系统化消融与退火实验进行手工配比调优，而这也是我们在 SmolLM3 中最终采用的路线。</p>
+<h3 id="smollm3预训练数据配比策展实战">SmolLM3：预训练数据配比策展实战</h3>
+<p>对于 SmolLM3，我们的目标是打造一个既能胜任英文与多语言处理、又在数学与代码领域表现出色的模型。尽管这四类内容在绝大多数大语言模型中都很常见，但下面介绍的方法论同样完全适用于低资源语言训练，或是金融、医疗等垂直专业领域。底层流程是相通的：筛选优质的候选数据集、开展严谨的消融实验，并设计出能够平衡所有目标领域的最终配比。</p>
+<p>鉴于我们在此前的工作中已经详尽阐述过如何从零构建高质量数据集，本节将不再赘述数据清洗流水线的细节，而是重点聚焦于如何将这些优质数据集<strong>组合</strong>成一套高效的预训练混合配方。</p>
+<h4>站在经过验证的基石之上</h4>
+<p>谈到预训练数据，好消息是我们很少需要一切从零开始。开源社区已经为绝大多数常见领域建设了非常强劲的数据集。虽然有时仍需要亲自打造新语料——就像我们推出 Fine 系列（FineWeb、FineMath 等）那样——但更常见的情况是，真正的挑战在于如何甄选并组合现有数据源，而不是重复造轮子。</p>
+<p>SmolLM3 正是如此。SmolLM2 在 1.7B 参数规模上已经为英文网页数据验证了一套行之有效的配方，并摸清了我们手头最优质的数学与代码数据集。因此，我们的目标是将这一成功经验扩展至 3B 参数规模，并在此基础上叠加稳健的多语言能力、更强的数学推理能力以及更出色的代码生成表现。</p>
+<h4>英文网页数据：基石层</h4>
+<p>网页文本是任何通用大语言模型的骨架，但在这里质量与数量同样重要。</p>
+<p>从 SmolLM2 的实战经验中我们得知，FineWeb-Edu 与 DCLM 是当时表现最强的开源英文网页数据集。两者合计为我们提供了高达 5.1T tokens 的高质量英文网页语料。接下来的挑战在于确定二者的最佳混合比例：FineWeb-Edu 更有助于提升教育类与 STEM 学科基准表现，而 DCLM 则在常识推理任务上更具优势。</p>
+<p>沿用 SmolLM2 的方法论，我们在 3B 模型上以 100B tokens 规模运行了比例扫描，依次测试了 FineWeb-Edu / DCLM 为 20/80、40/60、50/50、60/40 和 80/20 五组配比。结果显示，60/40 或 50/50 在各项基准测试间取得了最佳平衡，与 SmolLM2 的结论高度一致。最终我们决定在第一阶段（Stage 1）采用 50/50 的比例。此外，我们还混入了少量其他数据集，包括 <a href="https://huggingface.co/datasets/allenai/dolmino-mix-1124/tree/main/data/pes2o">pes2o</a>、<a href="https://huggingface.co/datasets/allenai/dolmino-mix-1124/tree/main/data/wiki">Wikipedia &amp; Wikibooks</a> 以及 <a href="https://huggingface.co/datasets/HuggingFaceTB/stackexchange_2025_md">StackExchange</a>。这些补充语料对评测分数没有明显影响，但我们仍将其纳入以丰富语料多样性。</p>
+<h4>多语言网页数据</h4>
+<p>为了构建多语言能力，我们重点锁定了英文之外的五种语言：法语、西班牙语、德语、意大利语和葡萄牙语。我们从 FineWeb2-HQ 中筛选了这五种语言的数据，总计获得 628B tokens。除此之外，我们还以较小比例纳入了另外 10 种语言（如中文、阿拉伯语和俄语），目标并非让模型在这些语种上一步达到 SOTA，而是为了让社区用户能够更轻松地基于 SmolLM3 开展面向这些语种的继续预训练（Continual Pretraining）。对于 FineWeb2-HQ 未覆盖的语种，我们选用了 FineWeb2。</p>
+<p>这里的核心问题是：在网页数据中，非英文内容究竟应该占多大比例？我们深知，模型在某个语种或领域见过的数据越多，它在该语种或领域上的表现就越好；但在固定算力预算的约束下，增加某一种语言的数据量，就必然意味着削减包括英文在内的其他语言的数据份额。</p>
+<p>通过在 3B 模型上开展消融实验，我们发现将多语言内容比例设定为 12%（约占整体网页语料池的 14%）恰好处于最佳平衡点——既能显著提升多语言表现，又不会拖累英文基准测试成绩。这一设定契合 SmolLM3 以英文为主导语言的预期使用场景。同样值得注意的是，非英文数据总量仅有 628B tokens，而英文数据高达 5.1T tokens，如果将多语言占比定得更高，就会不可避免地导致多语言语料被过度重复训练。</p>
+<h4>代码数据</h4>
+<p>第一阶段（Stage 1）的代码数据源提取自 <a href="https://arxiv.org/abs/2402.19173">StarCoder2 与 The Stack v2</a> 训练语料库，具体包含以下部分：</p>
+<ul>
+<li>以 <a href="https://huggingface.co/datasets/bigcode/the-stack-v2">The Stack v2</a>（覆盖 16 种编程语言）作为基底，按 StarCoder2Data 标准进行过滤；</li>
+<li>StarCoder2 GitHub Pull Requests，用于学习真实世界代码评审中的推理过程；</li>
+<li>Jupyter 与 <a href="https://huggingface.co/datasets/HuggingFaceTB/issues-kaggle-notebooks">Kaggle Notebooks</a>，用于学习可执行、分步骤的工作流；</li>
+<li><a href="https://huggingface.co/datasets/HuggingFaceTB/issues-kaggle-notebooks">GitHub Issues</a> 与 <a href="https://huggingface.co/datasets/HuggingFaceTB/stackexchange_2025_md">Stack Exchange</a> 讨论帖，用于补充围绕代码展开的上下文讨论。</li>
+</ul>
+<p>Aryabumi 等人<button type="button" class="fn-ref" id="fnref-7" data-fn="7">[7]</button><span class="fn-inline" id="fn-inline-7" hidden><strong>[注 7]</strong> Aryabumi et al. (2024), <em>To Code, or Not To Code? Exploring Impact of Code in Pre-training</em>, <a href="https://arxiv.org/abs/2408.10914">arXiv:2408.10914</a></span>指出，代码数据不仅能提升编程能力，还能在自然语言推理和世界知识等非编程维度上增强语言模型，因此建议在训练配比中使用 25% 的代码数据。受此启发，我们最初的消融实验便是从 25% 代码占比起步的。然而实测结果却显示，英文通用基准测试（HellaSwag、ARC-C、MMLU）出现了明显退化。将代码比例下调至 10% 后，与 0% 代码基线相比，英文评测集并未获得额外增益，但鉴于代码生成本身是模型必须具备的核心能力，我们依然保留了这一 10% 的占比。</p>
+<p>我们刻意将 Stack-Edu（我们对 StarCoder2Data 进行教育质量过滤后得到的精选子集）推迟到后续阶段再引入，以此贯彻“将高质量数据留到训练后期以最大化收益”的原则。</p>
+<h4>数学数据</h4>
+<p>对于数学语料，我们沿用了与代码相同的分层理念。在训练早期，我们先使用体量更大、更偏通用的 FineMath3+ 与 InfiWebMath3+；到了后期阶段，则对 FineMath4+ 与 InfiWebMath4+ 进行上采样（Upsampling），并引入若干全新的高质量数据集：</p>
+<ul>
+<li>MegaMath<button type="button" class="fn-ref" id="fnref-8" data-fn="8">[8]</button><span class="fn-inline" id="fn-inline-8" hidden><strong>[注 8]</strong> Zhou et al. (2025), <em>MegaMath: Pushing the Limits of Open Math Corpora</em>, <a href="https://arxiv.org/abs/2504.02807">arXiv:2504.02807</a></span></li>
+<li>指令与推理类数据集，如 OpenMathInstruct<button type="button" class="fn-ref" id="fnref-9" data-fn="9">[9]</button><span class="fn-inline" id="fn-inline-9" hidden><strong>[注 9]</strong> Toshniwal et al. (2024), <em>OpenMathInstruct-1: A 1.8 Million Math Instruction Tuning Dataset</em>, <a href="https://arxiv.org/abs/2402.10176">arXiv:2402.10176</a></span> 与 OpenMathReasoning<button type="button" class="fn-ref" id="fnref-10" data-fn="10">[10]</button><span class="fn-inline" id="fn-inline-10" hidden><strong>[注 10]</strong> Moshkov et al. (2025), <em>AIMO-2 Winning Solution: Building State-of-the-Art Mathematical Reasoning Models with OpenMathReasoning dataset</em>, <a href="https://arxiv.org/abs/2504.16891">arXiv:2504.16891</a></span></li>
+</ul>
+<p>在第一阶段中，我们将数学数据占比设为 3%，由 FineMath3+ 和 InfiWebMath3+ 对半分摊。这是因为可用数学语料总量仅有 54B tokens，而在预计长达 8T 至 9T tokens 的第一阶段里，任何高于 3% 的占比都会使该数据集的重复轮数超过 5 个 epoch。</p>
+<h4>为后续阶段寻找最佳数据配比</h4>
+<p>尽管我们通过从零开始的消融实验确定了第一阶段（Stage 1）的最佳配比，但在为后续阶段（对我们而言共包含两个后续阶段）甄选新数据集时，我们采用的是退火消融实验。具体做法是：取出训练至约 7T tokens（第一阶段尾声）的中间 Checkpoint，按照以下配方运行 50B tokens 规模的退火实验：</p>
+<ul>
+<li><strong>40% 基线配比：</strong> 与第一阶段主训练完全一致的数据混合比例。</li>
+<li><strong>60% 新数据集：</strong> 我们希望评估的候选数据集。</li>
+</ul>
+<p>举例来说，为了检验 MegaMath 能否有效拉升模型的数学性能，我们构造了一套退火混合配方：40% 来自第一阶段基线数据（严格维持 75/12/10/3 的领域配比），另外 60% 全部为 MegaMath 数据。</p>
+<p>关于全部三个训练阶段的具体数据构成，你将在下一章中看到完整细节。</p>
+<p>随着数据策展尘埃落定、混合配方通过系统性消融验证，我们终于整装待发，准备踏上真正的全量预训练征程。接下来要讲述的，便是 SmolLM3 长达一个月的预训练马拉松：起飞前的周密筹备、意料之外的工程挑战，以及沿途沉淀下来的实战教训。</p>
+</article>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释</h2><ol><li id="fn-1">Muennighoff et al. (2025), <em>Scaling Data-Constrained Language Models</em>, <a href="https://arxiv.org/abs/2305.16264">arXiv:2305.16264</a> <a class="fn-back" href="#fnref-1">↩ 返回正文</a></li><li id="fn-2">Allal et al. (2025), <em>SmolLM2: When Smol Goes Big — Data-Centric Training of a Small Language Model</em>, <a href="https://arxiv.org/abs/2502.02737">arXiv:2502.02737</a> <a class="fn-back" href="#fnref-2">↩ 返回正文</a></li><li id="fn-3">Chen et al. (2025), <em>Scaling Laws for Predicting Downstream Performance in LLMs</em>, <a href="https://arxiv.org/abs/2410.08527">arXiv:2410.08527</a> <a class="fn-back" href="#fnref-3">↩ 返回正文</a></li><li id="fn-4">Xie et al. (2023), <em>DoReMi: Optimizing Data Mixtures Speeds Up Language Model Pretraining</em>, <a href="https://arxiv.org/abs/2305.10429">arXiv:2305.10429</a> <a class="fn-back" href="#fnref-4">↩ 返回正文</a></li><li id="fn-5">Mindermann et al. (2022), <em>Prioritized Training on Points that are Learnable, Worth Learning, and Not Yet Learnt</em>, <a href="https://arxiv.org/abs/2206.07137">arXiv:2206.07137</a> <a class="fn-back" href="#fnref-5">↩ 返回正文</a></li><li id="fn-6">Liu et al. (2025), <em>RegMix: Data Mixture as Regression for Language Model Pre-training</em>, <a href="https://arxiv.org/abs/2407.01492">arXiv:2407.01492</a> <a class="fn-back" href="#fnref-6">↩ 返回正文</a></li><li id="fn-7">Aryabumi et al. (2024), <em>To Code, or Not To Code? Exploring Impact of Code in Pre-training</em>, <a href="https://arxiv.org/abs/2408.10914">arXiv:2408.10914</a> <a class="fn-back" href="#fnref-7">↩ 返回正文</a></li><li id="fn-8">Zhou et al. (2025), <em>MegaMath: Pushing the Limits of Open Math Corpora</em>, <a href="https://arxiv.org/abs/2504.02807">arXiv:2504.02807</a> <a class="fn-back" href="#fnref-8">↩ 返回正文</a></li><li id="fn-9">Toshniwal et al. (2024), <em>OpenMathInstruct-1: A 1.8 Million Math Instruction Tuning Dataset</em>, <a href="https://arxiv.org/abs/2402.10176">arXiv:2402.10176</a> <a class="fn-back" href="#fnref-9">↩ 返回正文</a></li><li id="fn-10">Moshkov et al. (2025), <em>AIMO-2 Winning Solution: Building State-of-the-Art Mathematical Reasoning Models with OpenMathReasoning dataset</em>, <a href="https://arxiv.org/abs/2504.16891">arXiv:2504.16891</a> <a class="fn-back" href="#fnref-10">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../architecture-tok-opt/"><span class="pager-dir">← 上一章 (Part 3)</span><span class="pager-title">架构设计 II：分词与优化器</span></a>
+        <a class="pager-card next" href="../training-marathon/"><span class="pager-dir">下一章 (Part 5) →</span><span class="pager-title">预训练马拉松与排障</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#数据策展的艺术">数据策展的艺术</a></li><li class="toc-h3"><a href="#什么是好的数据配比为什么它如此重要">什么是好的数据配比，为什么它如此重要？</a></li><li class="toc-h3"><a href="#消融实验设计如何系统性地测试数据配方">消融实验设计：如何系统性地测试数据配方</a></li><li class="toc-h3"><a href="#smollm3预训练数据配比策展实战">SmolLM3：预训练数据配比策展实战</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

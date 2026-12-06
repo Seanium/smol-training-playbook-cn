@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>每一个大模型都始于一次小规模消融实验 · 完整译文版 · Smol Training Playbook</title>
+  <meta name="description" content="基线选择、训练框架评估、30B 消融配置与工程实验纪律" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Smol Training Playbook<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/small-ablations/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">原版 Space ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/smol-training-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">战略与消融基线</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>总览与训练指南针</span></a>
+<a class="nav-link active" href="../small-ablations/"><span class="nav-part">P1</span><span>从小规模消融出发</span></a>
+<div class="sidebar-group-title">模型架构与数据</div>
+<a class="nav-link" href="../architecture-design/"><span class="nav-part">P2</span><span>架构设计 I：注意力与位置</span></a>
+<a class="nav-link" href="../architecture-tok-opt/"><span class="nav-part">P3</span><span>架构设计 II：分词与优化器</span></a>
+<a class="nav-link" href="../data-curation/"><span class="nav-part">P4</span><span>预训练数据策展艺术</span></a>
+<div class="sidebar-group-title">预训练与后训练</div>
+<a class="nav-link" href="../training-marathon/"><span class="nav-part">P5</span><span>预训练马拉松与排障</span></a>
+<a class="nav-link" href="../post-training-sft/"><span class="nav-part">P6</span><span>后训练 I：评测与 SFT</span></a>
+<a class="nav-link" href="../post-training-rl/"><span class="nav-part">P7</span><span>后训练 II：偏好优化与 RL</span></a>
+<div class="sidebar-group-title">集群基础设施与总结</div>
+<a class="nav-link" href="../infra-gpu-networking/"><span class="nav-part">P8</span><span>基础设施 I：GPU 与网络</span></a>
+<a class="nav-link" href="../infra-resilience-throughput/"><span class="nav-part">P9</span><span>基础设施 II：存储与容错</span></a>
+<a class="nav-link" href="../conclusion-references/"><span class="nav-part">P10</span><span>总结与参考文献</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 1 · 完整译文版</div>
+        <h1 class="chapter-title">每一个大模型都始于一次小规模消融实验</h1>
+        <p class="chapter-subtitle">基线选择、训练框架评估、30B 消融配置与工程实验纪律</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">Hugging Face SmolLM 团队 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/small-ablations/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在正式启动大语言模型（LLM）训练之前，我们需要做出一系列关键决策，这些决策将直接塑造模型的最终性能与训练效率：哪种架构最契合我们的应用场景？应该选用什么优化器和学习率调度策略？又该按什么比例混合哪些数据源？</p>
+<p>人们经常询问这些决策究竟是如何做出的。许多人以为这只需要深思熟虑的理论推演；尽管战略思考至关重要——正如我们在<a href="../index.html">上一节（训练指南针）</a>中所讨论的那样——仅靠纸上推演远远不够。大语言模型的行为往往并不符合直觉，听起来理应奏效的假设在实践中常常事与愿违。</p>
+<p>举个例子：使用看似“质量最高的数据”并不总能训练出更强的模型。以汇聚了海量人类科学知识的 <a href="https://arxiv.org/">arXiv</a> 为例，凭直觉，在如此丰富的 STEM 语料上训练应当能产出更卓越的模型，对吧？但在实践中并非如此，对于小参数模型甚至会损害性能<button type="button" class="fn-ref" id="fnref-1" data-fn="1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> Shao et al., <em>DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models</em> (2024), <a href="https://arxiv.org/abs/2402.03300" target="_blank">arXiv:2402.03300</a>。</span>。原因在于：尽管 arXiv 论文知识密度极高，但其领域高度专业化、文风局限于狭义学术范式，与模型最擅长从中习得通用表征的多样化通用文本截然不同。</p>
+<p>既然盯着问题冥思苦想无法给出答案，我们该如何弄清什么方法真正有效？答案是：像严谨的经验主义者一样，运行大量实验！机器学习并非纯数学，而是一门彻头彻尾的实验科学。</p>
+<blockquote>
+<p><strong>旁注</strong>：从许多方面来看，当今的机器学习很像统计力学诞生之前的热力学——尽管更深层的理论解释仍在逐步浮现，但我们已经掌握了行之有效的经验定律与工程设计原则。</p>
+</blockquote>
+<p>既然这些实验将指引我们做出诸多核心决策，把实验体系搭建好就显得尤为关键。我们对消融实验本质上有两大核心诉求：</p>
+<ol>
+<li><strong>速度（Speed）</strong>：运行速度必须尽可能快，以便高频迭代。能跑的消融实验越多，能验证的假设就越多。</li>
+<li><strong>可靠性（Reliability）</strong>：必须具备足够强的区分度（Discriminative Power）。如果我们盯着的指标在早期无法有效区分不同配置的优劣，消融实验就几乎提供不了任何洞见（而如果指标本身充满噪声，我们就会陷入追逐噪声的陷阱！）。更多细节可参考我们关于将 FineWeb 扩展至 1000+ 种语言的<a href="https://huggingface.co/spaces/HuggingFaceFW/blogpost-fine-tasks">技术博客</a>。</li>
+</ol>
+<p>不过，在动手配置消融实验之前，我们还需要就架构类型与模型规模做出几项基础抉择。在训练指南针的指引下，这些抉择将直接影响训练框架的选择、算力预算的分配以及起始基线模型的确定。</p>
+<p>对于 SmolLM3，由于我们的目标是端侧部署的小模型，我们采用了 3B 参数量的稠密（Dense）Llama 风格架构。但正如你在<a href="../architecture-design/">模型架构设计</a>一章中将看到的，混合专家模型（MoE）或混合架构（Hybrid）可能更适合你的应用场景，不同模型规模也伴随各自独特的权衡。我们会在后续章节深入探讨这些选择并展示决策方法；现在，先从最具操作性的第一步开始：选择你的基线模型。</p>
+<h2 id="选择你的基线模型">选择你的基线模型</h2>
+<p>每一个成功的模型都建立在经过验证的坚实底座之上，并在此基础上针对自身需求进行定制修改。Qwen 在训练其初代模型家族时，从 Llama 架构起步<button type="button" class="fn-ref" id="fnref-2" data-fn="2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> Bai et al., <em>Qwen Technical Report</em> (2023), <a href="https://arxiv.org/abs/2309.16609" target="_blank">arXiv:2309.16609</a>。</span>；Meta 训练 Llama 3 时，从 Llama 2 起步；Kimi K2 则从 DeepSeek-V3 的 MoE 架构起步。这一原则不仅适用于模型架构，同样适用于训练超参数与优化器选择。</p>
+<p>原因何在？打磨出优秀的架构与训练配置，凝聚了众多机构长达数年的迭代心血。标准 Transformer 以及 Adam 等优化器已经历过成千上万次实验的千锤百炼——社区早已踩过它们的失效坑、排除了数值不稳定问题、并将底层算子实现优化到了极致。站在经过验证的底座上，意味着直接继承这些宝贵的集体经验；从零重造轮子，则意味着你得亲自把别人踩过的每一个坑再踩一遍。</p>
+<p>一个优秀的起始基线架构应当满足以下四个条件：</p>
+<ul>
+<li><strong>匹配你的约束条件</strong>：与目标部署环境和应用场景高度契合；</li>
+<li><strong>在大规模训练中得到过验证</strong>：在相近或更大参数规模、数万亿 Token 级别的训练中表现可靠；</li>
+<li><strong>文档完备</strong>：拥有在开源模型中被验证有效的公开超参数配置；</li>
+<li><strong>具备良好的框架支持</strong>：理想情况下，应同时获得你拟采用的训练框架与推理框架的原生支持。</li>
+</ul>
+<p>以下是一份截至撰写时（2026 年初）、面向不同架构类型与参数规模的 2025 年强基线参考清单（非穷举）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>架构类型</th>
+<th>模型家族</th>
+<th>参数规模</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>稠密（Dense）</strong></td>
+<td><a href="https://huggingface.co/collections/meta-llama/llama-31-669fc079a0c406a149a5738f">Llama 3.1</a></td>
+<td>8B, 70B</td>
+</tr>
+<tr>
+<td><strong>稠密（Dense）</strong></td>
+<td><a href="https://huggingface.co/collections/meta-llama/llama-32-66f448ffc8c32f949b04c8cf">Llama 3.2</a></td>
+<td>1B, 3B</td>
+</tr>
+<tr>
+<td><strong>稠密（Dense）</strong></td>
+<td><a href="https://huggingface.co/collections/Qwen/qwen3-67dd247413f0e2e4f653967f">Qwen3</a></td>
+<td>0.6B, 1.7B, 4B, 14B, 32B</td>
+</tr>
+<tr>
+<td><strong>稠密（Dense）</strong></td>
+<td><a href="https://huggingface.co/collections/google/gemma-3-release-67c6c6f89c4f76621268bb6d">Gemma 3</a></td>
+<td>12B, 27B</td>
+</tr>
+<tr>
+<td><strong>稠密（Dense）</strong></td>
+<td><a href="https://huggingface.co/collections/HuggingFaceTB/smollm2-6723884218bcda64b34d7db9">SmolLM2</a>, <a href="https://huggingface.co/HuggingFaceTB/SmolLM3-3B">SmolLM3</a></td>
+<td>135M, 360M, 1.7B, 3B</td>
+</tr>
+<tr>
+<td><strong>混合专家（MoE）</strong></td>
+<td><a href="https://huggingface.co/collections/Qwen/qwen3-67dd247413f0e2e4f653967f">Qwen3 MoE</a></td>
+<td>30B-A3B, 235B-A122B</td>
+</tr>
+<tr>
+<td><strong>混合专家（MoE）</strong></td>
+<td><a href="https://huggingface.co/collections/openai/gpt-oss-68911959590a1634ba11c7a4">gpt-oss</a></td>
+<td>21B-A3B, 117B-A5B</td>
+</tr>
+<tr>
+<td><strong>混合专家（MoE）</strong></td>
+<td><a href="https://huggingface.co/moonshotai/Moonlight-16B-A3B-Instruct">Kimi Moonlight</a></td>
+<td>16B-A3B</td>
+</tr>
+<tr>
+<td><strong>混合专家（MoE）</strong></td>
+<td><a href="https://huggingface.co/collections/moonshotai/kimi-k2-6871243b990f2af5ba60617d">Kimi K2</a></td>
+<td>1T-A32B</td>
+</tr>
+<tr>
+<td><strong>混合专家（MoE）</strong></td>
+<td><a href="https://huggingface.co/deepseek-ai/DeepSeek-V3">DeepSeek-V3</a></td>
+<td>671B-A37B</td>
+</tr>
+<tr>
+<td><strong>混合架构（Hybrid）</strong></td>
+<td><a href="https://huggingface.co/Zyphra/models?search=zamba2">Zamba2</a></td>
+<td>1.2B, 2.7B, 7B</td>
+</tr>
+<tr>
+<td><strong>混合架构（Hybrid）</strong></td>
+<td><a href="https://huggingface.co/collections/tiiuae/falcon-h1-6819f2795bc406da60fab8df">Falcon-H1</a></td>
+<td>0.5B, 1.5B, 3B, 7B, 34B</td>
+</tr>
+<tr>
+<td><strong>MoE + Hybrid</strong></td>
+<td><a href="https://huggingface.co/Qwen/Qwen3-Next-80B-A3B-Instruct">Qwen3-Next</a></td>
+<td>80B-A3B</td>
+</tr>
+<tr>
+<td><strong>MoE + Hybrid</strong></td>
+<td><a href="https://huggingface.co/MiniMaxAI/MiniMax-Text-01">MiniMax-01</a></td>
+<td>456B-A46B</td>
+</tr>
+<tr>
+<td><strong>MoE + Hybrid</strong></td>
+<td><a href="https://huggingface.co/XiaomiMiMo/MiMo-V2-Flash">MiMo-V2-Flash</a></td>
+<td>309B-A15B</td>
+</tr>
+</tbody>
+</table></div>
+<p>确定你的架构类型，挑选一个参数量与目标接近的基线模型即可。不必在这个起点上过度纠结，因为你最初选择的架构并非一成不变。在下一章中，你将看到如何一步步把起始基线演进为最适合自身需求的最优架构。</p>
+<h3 id="修改基线去风险化derisking的工程纪律">修改基线：去风险化（Derisking）的工程纪律</h3>
+<p>现在你已经有了一个行之有效且贴合场景的基线。你完全可以就此停手、直接开训，只要数据配比过关，大概率就能得到一个不错的模型——许多成功项目正是这么做的。然而，现成基线并不是针对你的特定约束优化出来的，它们反映的是原作者的应用场景与部署目标。因此，通常存在一些值得尝试的改动来更好地对齐你的目标。但请记住，每一项架构改动都伴随着风险：它可能提升性能，也可能拖垮模型，或者毫无收益却白白烧掉了宝贵的消融算力。</p>
+<p>让你始终不偏离正轨的核心纪律就是<strong>去风险化（Derisking）</strong>：未经实验证实有益的改动，绝不引入。</p>
+<div class="announce"><p><strong>📍 什么才算“已去风险化（Derisked）”？</strong></p>
+<p>当一项改动通过实验证明：它要么能明确提升目标能力上的指标表现，要么能带来实质性的工程收益（例如更快的推理速度、更低的显存占用、更好的训练稳定性），且不会导致性能下降超出可接受范围时，才算完成了去风险化。</p>
+</div>
+<p>棘手之处在于，基线模型与训练配置中包含大量可调整的组件：注意力机制、位置编码、激活函数、优化器、训练超参数、归一化方案、模型排布等等。每一个组件都代表一个潜在的实验维度，且它们之间往往存在非线性的耦合交互。你既没有时间也没有算力去穷举每一种改动或遍历所有组合交互。</p>
+<p>因此，正确的做法是：先围绕当前基线测试最有潜力的改动；一旦某项改动经验证有效，就将其合入以形成新的基线，再基于新基线测试下一项改动。如果算力预算充裕，也可以单独验证各项改动并执行留一法（Leave-One-Out）消融分析。切忌掉进两个陷阱：对所有超参数做穷举式网格搜索（Grid Search），或者每出一篇新论文就把最新的架构变体挨个测一遍。</p>
+<blockquote>
+<p><strong>旁注</strong>：关于这一方法论在实践中的精彩运用，推荐阅读 ScaleRL 论文<button type="button" class="fn-ref" id="fnref-3" data-fn="3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> Khatri et al., <em>The Art of Scaling Reinforcement Learning Compute for LLMs</em> (2025), <a href="https://arxiv.org/abs/2510.13786" target="_blank">arXiv:2510.13786</a>。</span>。</p>
+</blockquote>
+<div class="takeaway"><p><strong>🎯 战略性实验原则</strong></p>
+<p>光知道“怎么跑实验”还不够，更关键的是知道“哪些实验值得跑”。在测试任何改动之前，先问自己两个问题：</p>
+<ul>
+<li>这项改动有助于我特定的应用场景吗？</li>
+<li>这项改动能够优化我的训练效率或稳定性吗？</li>
+</ul>
+<p>如果两者的答案都不是明确的“是”，直接跳过它。</p>
+</div>
+<p>既然你已经掌握了如何通过战略规划筛选出高潜力方向，接下来就该进入实证验证环节。下文将展示如何在实践中真正测试这些改动——包括如何搭建可靠的实验体系、解读实验结果以及避开常见陷阱。而在后续章节中，我们将给出关于架构、数据、基础设施与训练决策的大量具体消融案例。</p>
+<h2 id="选择训练框架">选择训练框架</h2>
+<p>我们要做的第一个实操决策，是选定用于正式训练——并顺理成章用于运行全部消融实验——的训练框架。</p>
+<blockquote>
+<p><strong>旁注</strong>：千万别逞英雄，在消融实验和正式大模型训练之间临时更换训练框架。那是一条通往痛苦深渊的不归路。</p>
+</blockquote>
+<p>这一决策需要在三个核心维度之间取得平衡：</p>
+<ol>
+<li>框架必须原生支持我们的目标架构，或者允许我们以较低成本进行扩展；</li>
+<li>它必须稳定且达到生产级就绪标准，不会在训练中途莫名其妙地崩溃；</li>
+<li>它应具备出色的训练吞吐量，以便我们快速迭代并榨干每一分算力预算。</li>
+</ol>
+<p>在实践中，这三项要求往往相互掣肘、形成权衡。下面我们对比一下当前主流的几种选择：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>训练框架</th>
+<th>功能丰富度</th>
+<th>实战检验</th>
+<th>性能优化</th>
+<th>代码行数（核心 / 总计）</th>
+<th>可扩展性与调试难度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Megatron-LM</strong></td>
+<td>✅ 功能全面</td>
+<td>✅ Kimi K2、Nemotron</td>
+<td>✅ 3D 并行先驱</td>
+<td>93k / 269k</td>
+<td>⚠️ 新手上手较难</td>
+</tr>
+<tr>
+<td><strong>DeepSpeed</strong></td>
+<td>✅ 功能全面</td>
+<td>✅ BLOOM、GLM</td>
+<td>✅ ZeRO 与 3D 并行先驱</td>
+<td>94k / 194k</td>
+<td>⚠️ 新手上手较难</td>
+</tr>
+<tr>
+<td><strong>TorchTitan</strong></td>
+<td>⚡ 功能持续扩展中</td>
+<td>⚠️ 较新，但经 PyTorch 团队测试</td>
+<td>⚡ 针对稠密模型已优化，MoE 持续改进中</td>
+<td>7k / 9k</td>
+<td>⚡ 中等：需具备并行计算功底</td>
+</tr>
+<tr>
+<td><strong>Nanotron</strong></td>
+<td>🎯 精简高效，专为 HF 预训练定制</td>
+<td>✅ 已验证（StarCoder、SmolLM）</td>
+<td>✅ 深度优化（Ultra-Scale Playbook）</td>
+<td>15k / 66k</td>
+<td>⚡ 中等：需具备并行计算功底</td>
+</tr>
+</tbody>
+</table></div>
+<p>上表总结了主流框架之间的核心权衡（前三款框架的代码行数引自 TorchTitan 技术报告<button type="button" class="fn-ref" id="fnref-4" data-fn="4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> Liang et al., <em>TorchTitan: One-stop PyTorch native solution for production ready LLM pre-training</em> (2025), <a href="https://arxiv.org/abs/2410.06511" target="_blank">arXiv:2410.06511</a>。</span>）。我们来逐一剖析：</p>
+<ul>
+<li>NVIDIA 的 <a href="https://github.com/NVIDIA/Megatron-LM">Megatron-LM</a> 历经多年打磨、久经沙场，支撑了包括 Kimi K2 在内的众多旗舰模型<button type="button" class="fn-ref" id="fnref-5" data-fn="5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> Kimi Team, <em>Kimi K2: Open Agentic Intelligence</em> (2025), <a href="https://arxiv.org/abs/2507.20534" target="_blank">arXiv:2507.20534</a>。</span>。它吞吐表现稳健，涵盖了绝大多数生产级特性；但成熟的代价是高复杂度——对于新手而言，代码库很难理清脉络并进行定制修改。</li>
+<li><a href="https://github.com/deepspeedai/DeepSpeed">DeepSpeed</a> 属于同一阵营。作为 ZeRO 显存优化技术的开创者，它驱动了 BLOOM、GLM 等知名模型。与 Megatron-LM 一样，它久经实战且深度优化，但也面临相同的复杂度门槛：庞大的代码库（总计 19.4 万行）对初学者极具威慑力，尤其在实现自定义特性或排查非预期行为时颇为棘手。</li>
+<li>另一端，PyTorch 团队近期推出的 <a href="https://github.com/pytorch/torchtitan">TorchTitan</a> 则轻巧得多，凭借紧凑模块化的代码结构极易阅读与导航。它具备预训练所需的核心功能，非常适合快速实验。但作为后起之秀，它经历的极限实战尚不如前两者，在高速迭代开发中偶尔会出现一定不稳定性。</li>
+<li><a href="https://github.com/huggingface/nanotron">Nanotron</a> 是我们从零自研的训练框架。这赋予了我们极高的灵活性，也促使团队对大规模预训练建立了透彻理解——这些洞察最终沉淀为《<a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook">Ultra-Scale Playbook</a>》。开源之后，我们也收获了大量宝贵的社区反馈，但在多数情况下仍需自己率先把新特性打磨至生产级稳定。目前 Nanotron 已支持我们所需的全部生产特性，但 MoE 等方向的支持仍在持续完善中。</li>
+</ul>
+<p>从零自研在我们的情境下是合理的，但它需要团队投入大量工程精力与时间去排障和补齐缺失特性。一个极具性价比的替代方案是：<strong>Fork 一个现有框架并按需二次开发</strong>。例如，Thinking Machines Lab 就通过 <a href="https://x.com/cHHillee/status/1949470943291805832">Fork TorchTitan</a> 构建了其内部预训练库。</p>
+<p>归根结底，框架选型取决于你团队的技术栈积累、目标特性清单，以及你愿意在“自研开发”与“拿来即用的生产稳定性”之间投入多少时间成本。</p>
+<p>如果有多个框架同时满足你的功能需求，不妨直接在你的目标硬件上实测它们的吞吐量。对于追求快速实验和极限迭代的项目而言，代码库更简洁的框架往往胜出。</p>
+<h2 id="消融实验设计">消融实验设计</h2>
+<p>选定训练框架后，接下来就需要设计消融实验方案。我们的实验必须满足一对精妙的平衡：规模要足够小以保证快速迭代，但又要足够大以确保能产出清晰信号并可靠外推至最终大模型。</p>
+<h3 id="搭建消融实验框架">搭建消融实验框架</h3>
+<p>消融实验的核心目的，是在小尺度上跑出能够让我们有信心外推到最终生产训练的结论。</p>
+<p>实践中主要有两种路径。<strong>第一种路径</strong>是保持目标模型参数规模不变，但减少训练 Token 数。例如在 SmolLM3 的消融阶段，我们直接用完整的 3B 参数模型训练 100B tokens，而非最终的 11T tokens。<strong>第二种路径</strong>则适用于目标模型过于庞大的场景：使用更小的代理模型（Proxy Model）做消融。比如 Kimi 在研发总参数 1T、激活参数 32B 的 K2 模型时，如果每轮消融都用全尺寸模型，算力开销将高不可攀，因此他们采用了一个总参数 3B、激活参数 0.5B 的 MoE 模型来执行部分消融实验<button type="button" class="fn-ref" id="fnref-6" data-fn="6">[6]</button><span class="fn-inline" id="fn-inline-6" hidden><strong>[注 6]</strong> 同前引 Kimi K2 技术报告（arXiv:2507.20534）。</span>。</p>
+<p>一个绕不开的关键问题是：小尺度的实验结论真的能迁移到大尺度吗？根据我们的经验，<strong>如果某项改动在小尺度上就损害了性能，你可以放心地在大尺度上将其排除</strong>；但<strong>如果某项改动在小尺度上表现有效，你必须确保训练了足够多的 Token，才能以较高置信度断定该收益能够外推至更大规模</strong>。消融训练得越久、代理模型越接近最终目标模型，外推的可靠性就越高。</p>
+<p>我们决定采用一个标准的原生（Vanilla）Transformer 作为所有消融实验的统一基线。主力配置是遵循 <a href="https://huggingface.co/meta-llama/Llama-3.2-1B">Llama 3.2 1B</a> 架构的 1B Transformer，训练 45B tokens。使用<a href="https://huggingface.co/datasets/HuggingFaceTB/training-guide-nanotron-configs/blob/main/baseline_config_1B.yaml">这份 Nanotron 配置文件</a>，在单节点 8 张 H100 上跑完一轮大约需要一天半（单卡吞吐约 42k tokens/s）。</p>
+<blockquote>
+<p><strong>旁注</strong>：尽管对于该参数规模的模型而言，<a href="https://arxiv.org/abs/2203.15556">Chinchilla 最优</a>训练量大约在 35B tokens 左右，但我们刻意训练至 45B tokens，以获取更稳定的评测信号。</p>
+</blockquote>
+<p>我们的 1B 基线配置文件以结构化的 YAML 格式完整记录了所有关键训练细节，核心片段如下：</p>
+<pre><code class="hljs language-yaml"><span class="hljs-comment">## Datasets and mixing weights</span>
+<span class="hljs-attr">data_stages:</span>
+<span class="hljs-bullet">-</span> <span class="hljs-attr">data:</span>
+
+    <span class="hljs-attr">dataset:</span>
+      <span class="hljs-attr">dataset_folder:</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-string">fineweb-edu</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-string">stack-edu-python</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-string">finemath-3plus</span>
+
+      <span class="hljs-attr">dataset_weights:</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-number">0.7</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-number">0.2</span>
+      <span class="hljs-bullet">-</span> <span class="hljs-number">0.1</span>
+
+<span class="hljs-comment">## Model architecture, Llama 3.2 1B configuration</span>
+<span class="hljs-attr">model:</span>
+  <span class="hljs-attr">model_config:</span>
+    <span class="hljs-attr">hidden_size:</span> <span class="hljs-number">2048</span>
+    <span class="hljs-attr">num_hidden_layers:</span> <span class="hljs-number">16</span>
+    <span class="hljs-attr">num_attention_heads:</span> <span class="hljs-number">32</span>
+    <span class="hljs-attr">num_key_value_heads:</span> <span class="hljs-number">8</span>  
+    <span class="hljs-attr">intermediate_size:</span> <span class="hljs-number">8192</span>
+    <span class="hljs-attr">max_position_embeddings:</span> <span class="hljs-number">4096</span>
+    <span class="hljs-attr">rope_theta:</span> <span class="hljs-number">50000.0</span>
+    <span class="hljs-attr">tie_word_embeddings:</span> <span class="hljs-literal">true</span>
+
+<span class="hljs-comment">## Training hyperparameters, AdamW with cosine schedule</span>
+<span class="hljs-attr">optimizer:</span>
+  <span class="hljs-attr">clip_grad:</span> <span class="hljs-number">1.0</span>
+  <span class="hljs-attr">learning_rate_scheduler:</span>
+    <span class="hljs-attr">learning_rate:</span> <span class="hljs-number">0.0005</span>
+    <span class="hljs-attr">lr_decay_starting_step:</span> <span class="hljs-number">2000</span>
+    <span class="hljs-attr">lr_decay_steps:</span> <span class="hljs-number">18000</span>
+    <span class="hljs-attr">lr_decay_style:</span> <span class="hljs-string">cosine</span>
+    <span class="hljs-attr">lr_warmup_steps:</span> <span class="hljs-number">2000</span>
+    <span class="hljs-attr">lr_warmup_style:</span> <span class="hljs-string">linear</span>
+    <span class="hljs-attr">min_decay_lr:</span> <span class="hljs-number">5.0e-05</span>
+  <span class="hljs-attr">optimizer_factory:</span>
+    <span class="hljs-attr">adam_beta1:</span> <span class="hljs-number">0.9</span>
+    <span class="hljs-attr">adam_beta2:</span> <span class="hljs-number">0.95</span>
+    <span class="hljs-attr">adam_eps:</span> <span class="hljs-number">1.0e-08</span>
+    <span class="hljs-attr">name:</span> <span class="hljs-string">adamW</span>
+
+<span class="hljs-comment">## Parallelism, 1 node</span>
+<span class="hljs-attr">parallelism:</span>
+  <span class="hljs-attr">dp:</span> <span class="hljs-number">8</span>  <span class="hljs-comment"># Data parallel across 8 GPUs</span>
+  <span class="hljs-attr">tp:</span> <span class="hljs-number">1</span>  <span class="hljs-comment"># No tensor or pipeline parallelism needed at 1B scale</span>
+  <span class="hljs-attr">pp:</span> <span class="hljs-number">1</span> 
+
+<span class="hljs-comment">## Tokenizer</span>
+<span class="hljs-attr">tokenizer:</span>
+  <span class="hljs-attr">tokenizer_max_length:</span> <span class="hljs-number">4096</span>
+  <span class="hljs-attr">tokenizer_name_or_path:</span> <span class="hljs-string">HuggingFaceTB/SmolLM3-3B</span>
+
+<span class="hljs-comment">## Batch size, sequence length and total training for 30B tokens</span>
+<span class="hljs-attr">tokens:</span>
+  <span class="hljs-attr">batch_accumulation_per_replica:</span> <span class="hljs-number">16</span>
+  <span class="hljs-attr">micro_batch_size:</span> <span class="hljs-number">3</span> <span class="hljs-comment"># GBS (global batch size)=dp * batch_acc* MBS * sequence=1.5M tokens</span>
+  <span class="hljs-attr">sequence_length:</span> <span class="hljs-number">4096</span>
+  <span class="hljs-attr">train_steps:</span> <span class="hljs-number">20000</span> <span class="hljs-comment"># GBS * 20000 = 30B</span>
+ 
+<span class="hljs-string">...</span>
+</code></pre>
+<p>在开展消融实验时，我们会根据测试目标精准修改对应字段，同时锁定其余全部配置不变：验证<a href="../architecture-design/">架构设计选择</a>时修改 <code>model</code> 字段；验证<a href="../architecture-tok-opt/">优化器与训练超参数</a>时修改 <code>optimizer</code> 字段；验证<a href="../data-curation/">数据策展配方</a>时则修改 <code>data_stages</code> 字段。</p>
+<div class="algorithm"><p><strong>☝️ 每次只改动一个变量</strong></p>
+<p>每一组消融实验只改变一个变量，其余一切保持严格一致。如果你同时改了多个配置且指标提升了，你根本无法知道究竟是哪一项起了作用。务必逐项单独测试，再将验证成功的改动组合起来重新评估。</p>
+</div>
+<p>在运行架构消融时，某些改动会显著改变模型的总参数量。例如，从共享词嵌入（Tied Embeddings）切换为非共享词嵌入（Untied Embeddings）会使嵌入层参数翻倍；而将多头注意力（MHA）替换为分组查询注意力（GQA）或多查询注意力（MQA）则会大幅削减注意力层参数（这些概念我们很快会在下一章详述）。</p>
+<p>为了保证对比的公平性，我们需要精确追踪参数量，并在必要时微调其他结构超参（如 <code>hidden_size</code> 或 <code>num_hidden_layers</code>），使对比模型的总参数规模大致保持一致。以下是我们用于估算不同配置参数量的简易函数：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> transformers <span class="hljs-keyword">import</span> LlamaConfig, LlamaForCausalLM
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">count_parameters</span>(<span class="hljs-params">
+    tie_embeddings=<span class="hljs-literal">True</span>,
+    num_key_value_heads=<span class="hljs-number">4</span>,
+    num_attention_heads=<span class="hljs-number">32</span>,
+    hidden_size=<span class="hljs-number">2048</span>,
+    num_hidden_layers=<span class="hljs-number">16</span>,
+    intermediate_size=<span class="hljs-number">8192</span>,
+    vocab_size=<span class="hljs-number">128256</span>,
+    sequence_length=<span class="hljs-number">4096</span>,
+</span>):
+    config = LlamaConfig(
+        hidden_size=hidden_size,
+        num_hidden_layers=num_hidden_layers,
+        num_attention_heads=num_attention_heads,
+        num_key_value_heads=num_key_value_heads,
+        intermediate_size=intermediate_size,
+        vocab_size=vocab_size,
+        max_position_embeddings=sequence_length,
+        tie_word_embeddings=tie_embeddings,
+    )
+    model = LlamaForCausalLM(config)  
+    <span class="hljs-keyword">return</span> <span class="hljs-string">f&quot;<span class="hljs-subst">{<span class="hljs-built_in">sum</span>(p.numel() <span class="hljs-keyword">for</span> p <span class="hljs-keyword">in</span> model.parameters())/<span class="hljs-number">1e9</span>:<span class="hljs-number">.2</span>f}</span>B&quot;</span>
+</code></pre>
+<p>我们还提供了一个交互式工具，用于直观展示稠密 Transformer 的参数分布情况。在制定架构决策或搭建消融配置时，它能派上大用场。</p>
+<figure class="book-figure plotly-embed"><iframe src="../embeds/e04_parameter-calculator.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>交互式工具：稠密 Transformer 参数分布计算器（Parameter Calculator）</figcaption></figure>
+<blockquote>
+<p><strong>旁注</strong>：该计算器默认采用主流标准架构假定——门控前馈网络（Gated FFN，如 SwiGLU）、标准注意力头维度（<code>hidden_size / num_heads</code>），以及每个 Transformer 层包含两个层归一化（LayerNorm / RMSNorm），未计入偏置项（Bias，若使用）。</p>
+</blockquote>
+<h3 id="如何判断什么有效评测体系设计">如何判断什么有效：评测体系设计</h3>
+<p>消融实验启动后，我们究竟该如何判断哪些方案有效、哪些无效？</p>
+<p>所有模型训练者的第一直觉往往是紧盯训练损失（Loss）——没错，Loss 确实很重要，你希望看到它平滑下降，不出现剧烈尖峰（Spike）或发散。对于许多架构级选择而言，预训练 Loss 与下游任务表现高度相关，甚至足以作为判据<button type="button" class="fn-ref" id="fnref-7" data-fn="7">[7]</button><span class="fn-inline" id="fn-inline-7" hidden><strong>[注 7]</strong> Chen et al., <em>Scaling Laws for Predicting Downstream Performance in LLMs</em> (2025), <a href="https://arxiv.org/abs/2410.08527" target="_blank">arXiv:2410.08527</a>。</span>。然而，仅仅依赖 Loss 并不总是可靠。拿数据消融来说，在维基百科（Wikipedia）上训练得到的 Loss 往往低于网页语料（因为维基百科行文规整，下一个 Token 更容易预测），但这绝不意味着你得到了一个能力更强的模型。同样，一旦你在不同实验间更换了分词器（Tokenizer），由于文本切分粒度发生变化，Loss 之间便不再具有直接可比性。此外，某些改动可能专门影响推理或数学等特定能力，但这种局部变化很容易被全局平均 Loss 所淹没。最后同样重要的是，即便预训练 Loss 已经趋于收敛，模型在下游任务上的表现依然可能持续提升<button type="button" class="fn-ref" id="fnref-8" data-fn="8">[8]</button><span class="fn-inline" id="fn-inline-8" hidden><strong>[注 8]</strong> Liu et al., <em>Same Pre-training Loss, Better Downstream: Implicit Bias Matters for Language Models</em> (2022), <a href="https://arxiv.org/abs/2210.14199" target="_blank">arXiv:2210.14199</a>。</span>。</p>
+<p>因此，我们需要更细粒度的评测手段来洞察全貌、捕捉这些微妙差异。最自然的做法是引入下游任务评测，覆盖世界知识、语言理解、逻辑推理以及任何对我们至关重要的垂直领域。</p>
+<p>在消融实验中，核心在于精选能够提供清晰早期信号的基准任务，同时剔除高噪声基准。在 <a href="https://huggingface.co/spaces/HuggingFaceFW/blogpost-fine-tasks">FineTasks</a> 与 <a href="https://arxiv.org/pdf/2506.20920">FineWeb2</a> 中，可靠的评测任务由以下四项基本原则界定：</p>
+<ul>
+<li><strong>单调性（Monotonicity）</strong>：随着训练步数增加，基准得分应持续稳定上升；</li>
+<li><strong>低噪声（Low noise）</strong>：使用相同配置但不同随机种子训练多个模型时，基准得分不应剧烈波动；</li>
+<li><strong>高于随机基线（Above-random performance）</strong>：许多高阶能力只在训练后期才涌现，如果某项任务在很长一段时间内都停留在随机猜测水平，它对早期消融毫无用处（例如采用多选题格式的 MMLU 就是如此，下文会详细解释）；</li>
+<li><strong>排序一致性（Ranking consistency）</strong>：若方案 A 在训练早期优于方案 B，这种相对排位应随着训练推进保持稳定。</li>
+</ul>
+<p>一项评测任务的质量还取决于<strong>任务形式（Task Formulation，即如何向模型提问）</strong>以及<strong>指标选择（Metric Choice，即如何计算答案得分）</strong>。</p>
+<p>业界常见的三种任务形式是：<strong>多项选择格式（Multiple Choice Format，MCF）</strong>、<strong>完形填空格式（Cloze Formulation，CF）</strong>以及<strong>自由生成格式（Free-form Generation，FG）</strong>。在 MCF 中，模型需要从提示词（Prompt）里显式给出的、带 A/B/C/D 前缀的选项中选出正确答案（如标准 MMLU 评测）。在 CF 中，我们不在 Prompt 中列出所有选项，而是分别计算各个候选答案的续写似然概率，比较哪一个更可能出现。在 FG 中，我们直接评估模型在给定 Prompt 下贪心解码（Greedy Generation）输出的准确率。FG 对模型的隐含知识储备要求极高，在正式全量训练前的短周期预训练消融中通常难度过大、难以产生有效区分信号。因此，在小规模消融实验中，我们聚焦于多选类任务形式（MCF 或 CF）。</p>
+<div class="announce"><p><strong>📍 提示</strong></p>
+<p>对于经过后训练（Post-training）的模型，自由生成（FG）将成为主力评测形式，因为此时我们需要检验模型是否真正能够生成高质量、有帮助的完整回复。关于后训练评测体系，详见《<a href="../post-training-sft/">超越基座模型（上）：后训练指南针、评测体系与 SFT 实战</a>》。</p>
+</div>
+<p>已有研究表明，模型在训练早期很难掌握 MCF 格式，因此 CF 更适合提取早期信号<button type="button" class="fn-ref" id="fnref-9" data-fn="9">[9]</button><span class="fn-inline" id="fn-inline-9" hidden><strong>[注 9]</strong> 参见 Gu et al., <em>OLMES: A Standard for Language Model Evaluations</em> (2025), <a href="https://arxiv.org/abs/2406.08446" target="_blank">arXiv:2406.08446</a>；Du et al., <em>Understanding Emergent Abilities of Language Models from the Loss Perspective</em> (2025), <a href="https://arxiv.org/abs/2403.15796" target="_blank">arXiv:2403.15796</a>；以及 Li et al., <em>DataComp-LM</em> (2025), <a href="https://arxiv.org/abs/2406.11794" target="_blank">arXiv:2406.11794</a>。</span>。据此，我们在小规模消融中统一采用 CF，并在主训练阶段接入 MCF（它在训练中后期能提供更佳信号）。在 CF 这类基于序列似然度的评测中，我们计算准确率的方式是：统计“正确答案拥有最高<strong>按字符数归一化的对数概率（Log Probability Normalized by Character Count）</strong>”的题目占比。按字符数归一化可以有效防止模型偏向更短的候选答案。</p>
+<blockquote>
+<p><strong>旁注</strong>：MMLU MCF 何时突破随机水平取决于模型规模与训练数据。OLMES 论文（arXiv:2406.08446）发现 7B Transformer 在训练约 500B tokens 后开始呈现高于随机的表现；而在我们的 SmolLM2（1.7B）训练中，这一拐点出现在 6T tokens 之后<button type="button" class="fn-ref" id="fnref-10" data-fn="10">[10]</button><span class="fn-inline" id="fn-inline-10" hidden><strong>[注 10]</strong> Allal et al., <em>SmolLM2: When Smol Goes Big -- Data-Centric Training of a Small Language Model</em> (2025), <a href="https://arxiv.org/abs/2502.02737" target="_blank">arXiv:2502.02737</a>。</span>。Du et al.（2025）指出，其本质在于预训练 Loss 降低到了某个特定阈值以下。</p>
+</blockquote>
+<p>我们的消融评测套件沿用了 <a href="https://huggingface.co/spaces/HuggingFaceFW/blogpost-fineweb-v1">FineWeb</a> 消融实验的基准组合，但剔除了实测噪声过大的 SIQA；同时针对数学、代码与长上下文消融，分别加入了 GSM8K、HumanEval 以及长上下文基准 RULER。这套组合涵盖多种题型，全面检验世界知识、逻辑推理与常识能力（详见下表）。为了加快评测速度（代价是引入少量额外方差），我们在每项基准中仅抽样评测 1,000 道题（GSM8K、HumanEval 和 RULER 除外——它们在 3B 的 SmolLM3 消融中全量评测，但在 1B 实验中略去）。如前所述，所有多项选择类基准均采用 CF 格式评测。此外，在多语言消融与正式主训练中，我们还会追加更多多语言基准（详见后文）。全部评测均通过 <a href="https://github.com/huggingface/lighteval">LightEval</a> 执行。各基准的核心特征汇总如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>评测基准</th>
+<th>能力领域</th>
+<th>任务类型</th>
+<th>题目数量</th>
+<th>考查内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MMLU</td>
+<td>综合知识</td>
+<td>多项选择</td>
+<td>14k</td>
+<td>覆盖 57 个学科的广泛学术知识</td>
+</tr>
+<tr>
+<td>ARC</td>
+<td>科学与推理</td>
+<td>多项选择</td>
+<td>7k</td>
+<td>中小学科学推理题</td>
+</tr>
+<tr>
+<td>HellaSwag</td>
+<td>常识推理</td>
+<td>多项选择</td>
+<td>10k</td>
+<td>日常情境下的常识推理（叙事补全）</td>
+</tr>
+<tr>
+<td>WinoGrande</td>
+<td>常识推理</td>
+<td>二选一</td>
+<td>1.7k</td>
+<td>需结合世界知识的代词指代消歧</td>
+</tr>
+<tr>
+<td>CommonSenseQA</td>
+<td>常识推理</td>
+<td>多项选择</td>
+<td>1.1k</td>
+<td>关于日常概念的常识问答</td>
+</tr>
+<tr>
+<td>OpenBookQA</td>
+<td>科学</td>
+<td>多项选择</td>
+<td>500</td>
+<td>结合基础科学事实的推理题</td>
+</tr>
+<tr>
+<td>PIQA</td>
+<td>物理常识</td>
+<td>二选一</td>
+<td>1.8k</td>
+<td>关于日常物体的物理常识推理</td>
+</tr>
+<tr>
+<td>GSM8K</td>
+<td>数学</td>
+<td>自由生成</td>
+<td>1.3k</td>
+<td>小学数学应用题</td>
+</tr>
+<tr>
+<td>HumanEval</td>
+<td>代码</td>
+<td>自由生成</td>
+<td>164</td>
+<td>根据函数文档字符串合成 Python 函数</td>
+</tr>
+</tbody>
+</table></div>
+<p>下面我们可以直接浏览各评测基准中的具体样例，直观感受它们到底在考什么：</p>
+<iframe src="https://huggingface.co/datasets/HuggingFaceTB/llm-benchmarks-viewer/embed/viewer/default/mmlu" class="card card--p0" frameborder="0" width="100%" height="450px"></iframe>
+<p>你也可以前往<a href="https://huggingface.co/datasets/HuggingFaceTB/llm-benchmarks-viewer/viewer">完整交互版数据浏览器</a>翻阅各个基准的题目样例。可以看到，MMLU 和 ARC 以多选题形式考查事实知识，GSM8K 要求推导出数学题的精确数值解，而 HumanEval 则要求写出完整可运行的 Python 代码。正是这种题型多样性，确保了我们在整个消融周期内能够立体监测模型的各项能力维度。</p>
+<p><strong>消融实验应当选用怎样的数据配比？</strong></p>
+<p>在进行<strong>架构消融</strong>时，我们使用一组固定的高质量混合数据集，确保能在多类任务上快速获得清晰早期信号：英文通用知识（<a href="https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu">FineWeb-Edu</a>）、数学（<a href="https://huggingface.co/datasets/HuggingFaceTB/finemath">FineMath</a>）以及代码（<a href="https://huggingface.co/datasets/HuggingFaceTB/stack-edu">Stack-Edu-Python</a>）。架构层面的结论通常能够很好地迁移到其他数据集和领域（包括多语言数据），因此架构消融的数据配比可以保持简洁。</p>
+<p>在进行<strong>数据消融</strong>时，我们采取恰好相反的策略：严格锁定模型架构不变，系统性地调整数据配比，以精确量化不同数据源对模型性能的影响。</p>
+<blockquote>
+<p><strong>旁注</strong>：有时不同消融实验之间的评测分差非常细微。如果算力预算允许，不妨使用不同的随机种子将同一组消融实验重跑几次，以摸清结果的随机波动幅度。</p>
+</blockquote>
+<p>一套扎实的消融实验体系，其真正价值远不止于帮你炼出一个好模型。当正式主训练突发异常时（无论准备多充分，异常总会发生），它能让你对之前做出的每一项决策心中有数，并迅速锁定哪些组件未经充分验证。这种前期投入不仅能节省大量排障时间，更能在关键时刻守护你未来的精神健康。</p>
+<h3 id="估算消融实验的算力成本">估算消融实验的算力成本</h3>
+<p>消融实验威力巨大，但它实打实地消耗 GPU 机时，因此务必提前算清这笔算力账。下表列出了 SmolLM3 预训练阶段的完整算力开销拆解：涵盖主训练运行（计入偶发停机）、训练前与训练中的消融实验，以及一次意外扩展故障导致的重启与排障算力（后文将详述此次故障）。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>GPU 数量</th>
+<th>天数</th>
+<th>GPU 小时（GPU Hours）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>主预训练运行（Main pretraining run）</td>
+<td>384</td>
+<td>30</td>
+<td>276,480</td>
+</tr>
+<tr>
+<td>消融实验（预训练阶段）</td>
+<td>192</td>
+<td>15</td>
+<td>69,120</td>
+</tr>
+<tr>
+<td>消融实验（中期训练 Mid-training 阶段）</td>
+<td>192</td>
+<td>10</td>
+<td>46,080</td>
+</tr>
+<tr>
+<td>训练重启 / 故障排查</td>
+<td>384 / 192</td>
+<td>3 / 4</td>
+<td>46,080</td>
+</tr>
+<tr>
+<td><strong>总算力成本</strong></td>
+<td>-</td>
+<td>-</td>
+<td><strong>437,760</strong></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>旁注</strong>：我们估算全流程的评测开销略低于 10,000 GPU 小时。整套完整评测套件（英文、多语言、数学与代码）单卡耗时约 1.5 小时，在 11T tokens 训练全程中我们每 10B tokens 评测一次，外加大量消融实验评测。其中长上下文评测尤为昂贵，单次运行需占用 8 张 GPU 约 1 小时。</p>
+</blockquote>
+<p>这组数字揭示了一个至关重要的事实：消融实验与排障总计消耗了 <strong>161,280 GPU 小时</strong>，<strong>超过了主训练运行开销（276,480 GPU 小时）的一半</strong>。在整个 SmolLM3 研发周期中，我们累计跑了超过 100 组消融实验——其中预训练消融耗时 20 天，中期训练消融耗时 10 天，从上述突发训练故障中恢复耗时 7 天。</p>
+<p>这再次提醒我们：规划算力预算时必须将消融成本正式纳入账本——总预算应等于<strong>主训练算力 + 消融实验算力 + 应对意外的缓冲余量</strong>。如果你的目标是冲击 SOTA 性能、引入全新的架构创新，或者手头尚未掌握一套经过验证的成熟配方，那么消融实验绝非无足轻重的小打小闹，而是一个体量庞大的核心成本中心。</p>
+<blockquote>
+<p><strong>旁注</strong>：当 <a href="https://huggingface.co/deepseek-ai/DeepSeek-V3">DeepSeek-V3</a> 发布时，<a href="https://www.forbes.com/sites/markminevich/2025/02/06/the-6-million-ai-bombshell-how-deepseek-shook-wall-street-and-ai-leadership/">全世界都将目光锁定在</a>其披露的 560 万美元训练成本上，许多人误以为这就是全部研发投入。事实上，这个数字仅仅反映了最终那一次正式训练的直接开销。真正更为庞大——却往往隐于水面之下——的是前期研究本身的投入：为了打磨出最终配方而进行的大量消融实验、失败尝试与深度排障。考虑到该模型的体量与架构原创性，其整体研发算力成本必然高得多。</p>
+</blockquote>
+<p>在正式步入模型架构设计之前，让我们先立下几条铁律——这是每一位运行实验的工程师都必须恪守的行动准则。</p>
+<h2 id="实验交战规则rules-of-engagement">实验交战规则（Rules of Engagement）</h2>
+<blockquote>
+<p><strong>核心提炼（TL;DR）</strong>：保持偏执（Be paranoid）。</p>
+</blockquote>
+<p><strong>验证你的评测套件。</strong> 在启动任何模型训练之前，务必确认你的评测套件能够准确复现待对比开源模型的官方公布分数。如果套件中包含生成式基准（如 GSM8K），更要拿出十二分的偏执，人工抽查若干样本——核实 Prompt 格式是否正确无误、后处理正则脚本是否准确提取了答案。既然评测指标将主导后续的每一项决策，把这一步彻底做对，是整个项目成败的基石！</p>
+<p><strong>测试每一处改动，无论它看起来多么微小。</strong> 切勿低估一次看似人畜无害的依赖库升级，或者一个“只改了两行代码”的提交（Commit）。这些细微变更极易引入隐蔽的 Bug 或性能偏移，从而悄无声息地污染你的实验结果。你需要为代码库建立覆盖核心关键路径的强测试套件，严防功能与精度回退。</p>
+<blockquote>
+<p><strong>旁注</strong>：当然，有时升级到最新版库恰恰能修复潜藏已久的 Bug。想看一个精彩绝伦的侦探式排障案例，强烈推荐阅读 Elana Simon 的<a href="https://elanapearl.github.io/blog/2025/the-bug-that-taught-me-pytorch/?t=1">技术博客</a>。</p>
+</blockquote>
+<p><strong>每次只改一件事。</strong> 确保对照实验之间除目标变量外的一切配置完全一致。不同改动之间可能产生出人意料的交互效应，因此务必先独立评估每一项改动的净贡献，再将它们组合起来验证整体叠加效果。</p>
+<p><strong>训练足够多的 Token，并使用充分的评测覆盖。</strong> 如前所述，必须保证评测套件具备良好的能力覆盖度，同时训练足够长的 Token 周期以获取可靠信号。在这两件事上偷工减料，最终只会换来满屏噪声和错误决策。</p>
+<p>恪守这些规则或许显得有些谨小慎微，但如果不这么做，代价就是花上好几天去排查一次莫名其妙的性能下滑——最后却发现罪魁祸首不过是几天前一次毫不相干的依赖包升级。请牢记这条黄金准则：一旦你建立起一套可靠的基线配置，<strong>绝不允许任何未经测试的改动混入其中！</strong></p>
+</article>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释</h2><ol><li id="fn-1">Shao et al., <em>DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models</em> (2024), <a href="https://arxiv.org/abs/2402.03300" target="_blank">arXiv:2402.03300</a>。 <a class="fn-back" href="#fnref-1">↩ 返回正文</a></li><li id="fn-2">Bai et al., <em>Qwen Technical Report</em> (2023), <a href="https://arxiv.org/abs/2309.16609" target="_blank">arXiv:2309.16609</a>。 <a class="fn-back" href="#fnref-2">↩ 返回正文</a></li><li id="fn-3">Khatri et al., <em>The Art of Scaling Reinforcement Learning Compute for LLMs</em> (2025), <a href="https://arxiv.org/abs/2510.13786" target="_blank">arXiv:2510.13786</a>。 <a class="fn-back" href="#fnref-3">↩ 返回正文</a></li><li id="fn-4">Liang et al., <em>TorchTitan: One-stop PyTorch native solution for production ready LLM pre-training</em> (2025), <a href="https://arxiv.org/abs/2410.06511" target="_blank">arXiv:2410.06511</a>。 <a class="fn-back" href="#fnref-4">↩ 返回正文</a></li><li id="fn-5">Kimi Team, <em>Kimi K2: Open Agentic Intelligence</em> (2025), <a href="https://arxiv.org/abs/2507.20534" target="_blank">arXiv:2507.20534</a>。 <a class="fn-back" href="#fnref-5">↩ 返回正文</a></li><li id="fn-6">同前引 Kimi K2 技术报告（arXiv:2507.20534）。 <a class="fn-back" href="#fnref-6">↩ 返回正文</a></li><li id="fn-7">Chen et al., <em>Scaling Laws for Predicting Downstream Performance in LLMs</em> (2025), <a href="https://arxiv.org/abs/2410.08527" target="_blank">arXiv:2410.08527</a>。 <a class="fn-back" href="#fnref-7">↩ 返回正文</a></li><li id="fn-8">Liu et al., <em>Same Pre-training Loss, Better Downstream: Implicit Bias Matters for Language Models</em> (2022), <a href="https://arxiv.org/abs/2210.14199" target="_blank">arXiv:2210.14199</a>。 <a class="fn-back" href="#fnref-8">↩ 返回正文</a></li><li id="fn-9">参见 Gu et al., <em>OLMES: A Standard for Language Model Evaluations</em> (2025), <a href="https://arxiv.org/abs/2406.08446" target="_blank">arXiv:2406.08446</a>；Du et al., <em>Understanding Emergent Abilities of Language Models from the Loss Perspective</em> (2025), <a href="https://arxiv.org/abs/2403.15796" target="_blank">arXiv:2403.15796</a>；以及 Li et al., <em>DataComp-LM</em> (2025), <a href="https://arxiv.org/abs/2406.11794" target="_blank">arXiv:2406.11794</a>。 <a class="fn-back" href="#fnref-9">↩ 返回正文</a></li><li id="fn-10">Allal et al., <em>SmolLM2: When Smol Goes Big -- Data-Centric Training of a Small Language Model</em> (2025), <a href="https://arxiv.org/abs/2502.02737" target="_blank">arXiv:2502.02737</a>。 <a class="fn-back" href="#fnref-10">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../index.html"><span class="pager-dir">← 上一章 (Part 0)</span><span class="pager-title">总览与训练指南针</span></a>
+        <a class="pager-card next" href="../architecture-design/"><span class="pager-dir">下一章 (Part 2) →</span><span class="pager-title">架构设计 I：注意力与位置</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#选择你的基线模型">选择你的基线模型</a></li><li class="toc-h3"><a href="#修改基线去风险化derisking的工程纪律">修改基线：去风险化（Derisking）的工程纪律</a></li><li class="toc-h2"><a href="#选择训练框架">选择训练框架</a></li><li class="toc-h2"><a href="#消融实验设计">消融实验设计</a></li><li class="toc-h3"><a href="#搭建消融实验框架">搭建消融实验框架</a></li><li class="toc-h3"><a href="#如何判断什么有效评测体系设计">如何判断什么有效：评测体系设计</a></li><li class="toc-h3"><a href="#估算消融实验的算力成本">估算消融实验的算力成本</a></li><li class="toc-h2"><a href="#实验交战规则rules-of-engagement">实验交战规则（Rules of Engagement）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  
+</body>
+</html>

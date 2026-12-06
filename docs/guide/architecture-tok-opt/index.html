@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>模型架构设计 II：词表、Embedding 绑定、优化器与 Scaling Laws · 交互精学版 · Smol Training Playbook</title>
+  <meta name="description" content="Tokenizer 权衡、Tied Embeddings、AdamW / WSD 调度、Weight Decay 与缩放律" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Smol Training Playbook<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../architecture-tok-opt/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">原版 Space ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/smol-training-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">战略与消融基线</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>总览与训练指南针</span></a>
+<a class="nav-link" href="../small-ablations/"><span class="nav-part">P1</span><span>从小规模消融出发</span></a>
+<div class="sidebar-group-title">模型架构与数据</div>
+<a class="nav-link" href="../architecture-design/"><span class="nav-part">P2</span><span>架构设计 I：注意力与位置</span></a>
+<a class="nav-link active" href="../architecture-tok-opt/"><span class="nav-part">P3</span><span>架构设计 II：分词与优化器</span></a>
+<a class="nav-link" href="../data-curation/"><span class="nav-part">P4</span><span>预训练数据策展艺术</span></a>
+<div class="sidebar-group-title">预训练与后训练</div>
+<a class="nav-link" href="../training-marathon/"><span class="nav-part">P5</span><span>预训练马拉松与排障</span></a>
+<a class="nav-link" href="../post-training-sft/"><span class="nav-part">P6</span><span>后训练 I：评测与 SFT</span></a>
+<a class="nav-link" href="../post-training-rl/"><span class="nav-part">P7</span><span>后训练 II：偏好优化与 RL</span></a>
+<div class="sidebar-group-title">集群基础设施与总结</div>
+<a class="nav-link" href="../infra-gpu-networking/"><span class="nav-part">P8</span><span>基础设施 I：GPU 与网络</span></a>
+<a class="nav-link" href="../infra-resilience-throughput/"><span class="nav-part">P9</span><span>基础设施 II：存储与容错</span></a>
+<a class="nav-link" href="../conclusion-references/"><span class="nav-part">P10</span><span>总结与参考文献</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 3 · 交互精学版</div>
+        <h1 class="chapter-title">模型架构设计 II：词表、Embedding 绑定、优化器与 Scaling Laws</h1>
+        <p class="chapter-subtitle">Tokenizer 权衡、Tied Embeddings、AdamW / WSD 调度、Weight Decay 与缩放律</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">Hugging Face SmolLM 团队 ↗</a></span>
+          <span>·</span>
+          <a href="../../architecture-tok-opt/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><blockquote>
+<p><strong>本节精学导航</strong>：本部分聚焦大语言模型从“纸面架构”迈向“可收敛、高吞吐训练系统”的四大底层工程支柱——<strong>分词器与词表对齐</strong>、<strong>Embedding 绑定与 SmolLM3 架构定型</strong>、<strong>优化器（AdamW / Muon）显存与几何机制</strong>，以及 <strong>WSD 学习率调度、临界批大小与缩放律（Chinchilla vs. Over-training）</strong>。精学版在完整涵盖原书全部消融图表与结论的基础上，补充了 Tensor Core 维度对齐、混合精度优化器显存账本、Newton-Schulz 正交化、WSD 河谷退火动力学、梯度噪声尺度与拉格朗日缩放律推导，并内嵌交互式 WSD 预算实验室。</p>
+</blockquote>
+<div class="guide-hero-grid">
+  <div class="guide-card">
+    <div style="font-size:0.78rem;color:var(--primary);font-weight:700;">PILLAR 1 · TOKENIZER</div>
+    <div style="font-weight:700;margin:0.2rem 0;">128k 词表与 Fertility 权衡</div>
+    <div style="font-size:0.84rem;color:var(--text-muted);">平衡压缩率、KV Cache 节省、Embedding 占比与 GPU 128 对齐。</div>
+  </div>
+  <div class="guide-card">
+    <div style="font-size:0.78rem;color:var(--primary);font-weight:700;">PILLAR 2 · OPTIMIZER</div>
+    <div style="font-weight:700;margin:0.2rem 0;">AdamW 16Φ 账本 vs. Muon 正交化</div>
+    <div style="font-size:0.84rem;color:var(--text-muted);">解耦权重衰减、矩阵奇异值各向同性步长与大 Batch 容忍度。</div>
+  </div>
+  <div class="guide-card">
+    <div style="font-size:0.78rem;color:var(--primary);font-weight:700;">PILLAR 3 · SCHEDULE & BATCH</div>
+    <div style="font-weight:700;margin:0.2rem 0;">WSD 10% 退火与临界批大小</div>
+    <div style="font-size:0.84rem;color:var(--text-muted);">河谷退火动力学、平方根 LR 缩放律与 Batch Size Warmup。</div>
+  </div>
+  <div class="guide-card">
+    <div style="font-size:0.78rem;color:var(--primary);font-weight:700;">PILLAR 4 · SCALING LAWS</div>
+    <div style="font-weight:700;margin:0.2rem 0;">从 Chinchilla 20× 到 183× 过训练</div>
+    <div style="font-size:0.84rem;color:var(--text-muted);">6ND 算力拆解、推理感知总成本优化与 384×H100 预算验算。</div>
+  </div>
+</div>
+<hr>
+<h2 id="一分词器tokenizer的系统工程与量化评测">一、分词器（Tokenizer）的系统工程与量化评测</h2>
+<p>分词器决定了原始字节流如何映射到离散符号空间，它不仅决定语义表征粒度，更直接耦合了<strong>有效上下文长度</strong>、<strong>KV Cache 显存占用</strong>、<strong>Embedding/LM Head 计算占比</strong>以及<strong>算术/代码归纳偏置</strong>。设计或选型前必须先锁定三个边界条件：目标覆盖语种、核心专业领域（数学/代码）以及目标训练数据配比。<button type="button" class="fn-ref" id="fnref-1" data-fn="1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 延伸参考：Hugging Face《LLM Evaluation Guidebook》的 <a href="https://github.com/huggingface/evaluation-guidebook/blob/main/contents/general-knowledge/tokenization.md" target="_blank">Tokenization 章节</a>，以及 Andrej Karpathy 的 <a href="https://www.youtube.com/watch?v=zduSFxRajkE" target="_blank">《Let's Build the GPT Tokenizer》</a>。</span></p>
+<h3 id="11-词表规模-v-的三角权衡与硬件-128-对齐">1.1 词表规模 $V$ 的三角权衡与硬件 128 对齐</h3>
+<p>词表大小 $V$ 与模型隐藏维度 $h$ 共同决定了输入 Embedding 矩阵 $W_{\text{in}} \in \mathbb{R}^{V \times h}$ 与输出投影头 $W_{\text{out}} \in \mathbb{R}^{h \times V}$ 的参数量与算力开销。Dagan 等（2024）的系统研究表明，增大 $V$ 带来的序列压缩收益呈指数衰减，因此在系统层面构成三方权衡：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>增大词表 $V$ 的收益</th>
+<th>增大词表 $V$ 的代价</th>
+<th>工程决策阈值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>参数占比</strong></td>
+<td>无直接收益</td>
+<td>Untied 占 $2Vh$，Tied 占 $Vh$；小模型占比极高</td>
+<td>英文模型 ~50k；多语言小模型 ~128k + Tied；大模型可至 256k</td>
+</tr>
+<tr>
+<td><strong>前向/推理算力</strong></td>
+<td>序列长度 $L$ 缩短，Attention $O(L^2)$ 与 FFN $O(L)$ 计算量同步下降</td>
+<td>末层 LM Head 矩阵乘 $B L \times h \times V$ 与 Softmax 归约开销线性上升</td>
+<td>大模型单 Token FFN 开销远大于 LM Head，更受益于大词表</td>
+</tr>
+<tr>
+<td><strong>显存与 KV Cache</strong></td>
+<td>相同文本对应更少 Token，线性压缩 KV Cache 与激活显存</td>
+<td>权重静态显存增加 $2Vh$（FP16 占 $4Vh$ 字节）；Cross-Entropy Logits 张量 $[B, L, V]$ 膨胀</td>
+<td>长上下文 + 大 Batch 场景下，KV Cache 节省占主导</td>
+</tr>
+<tr>
+<td><strong>GPU 吞吐对齐</strong></td>
+<td>—</td>
+<td>非对齐维度导致 Tensor Core GEMM 出现尾波（Wave Quantization）与非合并访存</td>
+<td><strong>强制将 $V$ 向上补齐至 128 的整数倍</strong>（如 <code>50,304</code>、<code>128,256</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<div class="announce"><p><strong>硬件微架构注记：为什么词表必须是 128 的倍数？</strong></p>
+<p>在 NVIDIA Hopper/Ampere GPU 上，cuBLAS/CUTLASS 的 Tensor Core GEMM Kernel（例如 FP16/BF16 的 <code>mma.sync</code> 指令）以 128-bit（8 个 BF16 元素）向量化加载全局显存，并按 64/128/256 的 CTA Tile 切分输出维度 $N = V$。若 $V = 50{,}000$（仅能被 16 整除，不能被 64 或 128 整除），矩阵乘将退化到慢速边界处理路径（Predicate Masking）并引发额外的 L2/HBM 缓存行跨界访存。将 $V$ 填充 304 个哑 Token 至 <code>50,304</code>（$393 \times 128$），参数仅增 0.6%，即可避免 GEMM 性能断崖（详见 Horace He 的<a href="https://www.thonking.ai/p/what-shapes-do-matrix-multiplications" target="_blank">矩阵形状与 GPU 性能分析</a>）。</p>
+</div>
+<h3 id="12-bpesentencepiece-覆盖度与跨语言压缩差距">1.2 BPE/SentencePiece 覆盖度与跨语言压缩差距</h3>
+<p>字节对编码（BPE，Sennrich 等，2016）依然是现代 LLM 的主流基线，WordPiece/SentencePiece 次之（直接操作字节流的 Tokenizer-free 架构仍处于研究探索期）。若复用纯英文分词器去处理多语言语料，未登录字符会回退到 UTF-8 字节级拆解（Byte Fallback），造成灾难性的 Token 膨胀。下图直观对比了 GPT-2（50k 纯英文 BPE）与 Gemma 3（262k 多语言 SentencePiece）在英文与阿拉伯文上的切分结果：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e27_tokenization-comparison.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>图 3-1：GPT-2 纯英文 BPE 与 Gemma 3 多语言 SentencePiece 在英文与阿拉伯文上的切分对比</figcaption></figure>
+<p>可以看到，GPT-2 在阿拉伯文上将短短一句切成了上百个字节碎片——这意味着相同的语义在注意力层将消耗数十倍的 $O(L^2)$ 算力与 KV Cache，且模型几乎丧失跨词边界的上下文视野。</p>
+<h3 id="13-量化评测fertilitypcw-与数字切分归纳偏置">1.3 量化评测：Fertility、PCW 与数字切分归纳偏置</h3>
+<p>工程上不能凭直觉肉眼抽查分词器，FineWeb2 确立了两项标准量化指标：</p>
+<ol>
+<li><strong>繁殖率（Fertility）</strong>：$\text{Fertility} = \frac{N_{\text{tokens}}}{N_{\text{words}}}$，即平均每个词对应的 Token 数（越低压缩率越高）。</li>
+<li><strong>续词比例（Proportion of Continued Words, PCW）</strong>：$\text{PCW} = \frac{|\{w : \text{len}(\text{tok}(w)) \ge 2\}|}{N_{\text{words}}}$，即被切分为 2 个及以上 Token 的词占比（越低越少碎片化）。</li>
+</ol>
+<p>为何跨语言评测要基于“词（Word）”而非“字节（Byte）”或“字符（Char）”？因为不同文字的 UTF-8 编码宽度不同（汉字 3 字节 vs. 拉丁字母 1–2 字节），而字符粒度的信息密度跨语种差异悬殊（中文双字词 vs. 德语长复合词）。借助 spaCy/Stanza/DataTrove 的语种词级切分器，才能建立公平的跨语言标尺。核心评测函数如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> numpy <span class="hljs-keyword">as</span> np
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">compute_tokenizer_metrics</span>(<span class="hljs-params">tokenizer, word_tokenizer, text</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    计算分词器的 Fertility（繁殖率）与 PCW（续词比例）。
+    &quot;&quot;&quot;</span>
+    words = word_tokenizer.word_tokenize(text)
+    tokens = tokenizer.batch_encode_plus(words, add_special_tokens=<span class="hljs-literal">False</span>)
+    tokens_per_word = np.array(<span class="hljs-built_in">list</span>(<span class="hljs-built_in">map</span>(<span class="hljs-built_in">len</span>, tokens[<span class="hljs-string">&quot;input_ids&quot;</span>])))
+
+    fertility = np.mean(tokens_per_word).item()
+    proportion_continued_words = (tokens_per_word &gt;= <span class="hljs-number">2</span>).<span class="hljs-built_in">sum</span>() / <span class="hljs-built_in">len</span>(tokens_per_word)
+    <span class="hljs-keyword">return</span> fertility, proportion_continued_words
+</code></pre>
+<p>在多语言维基百科（每语种流式采样 100 篇）上运行 FineWeb2 评测套件，可得到 Llama 3、Gemma 3、Mistral Small 与 Qwen3 四款主流分词器的量化分布：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e28_tokenizer-comparison.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>图 3-2：Llama 3、Gemma 3、Mistral Small 与 Qwen3 分词器在多语言维基百科上的 Fertility 与续词比例（PCW）对比</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>分词器</th>
+<th>词表规模 $V$</th>
+<th>优势语种（最低 Fertility）</th>
+<th>相对弱项</th>
+<th>适用场景判断</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Gemma 3</strong></td>
+<td>~262k</td>
+<td>英（1.41）、法（1.56）、西（1.59）、意（1.70）</td>
+<td>词表极大，小模型 Embedding 过重</td>
+<td>7B+ 广泛多语言模型</td>
+</tr>
+<tr>
+<td><strong>Llama 3</strong></td>
+<td>~128k</td>
+<td>欧系六语与代码综合均衡（英 1.48，葡 1.87 领先）</td>
+<td>阿拉伯语（2.35）偏高</td>
+<td><strong>SmolLM3 3B 最终选型</strong>（128k 完美平衡小模型参数与六语效率）</td>
+</tr>
+<tr>
+<td><strong>Qwen3</strong></td>
+<td>~152k</td>
+<td>中文（1.45，PCW 0.307）断层领先</td>
+<td>英、法、西略逊于 Llama 3</td>
+<td>中英双语及亚洲语种优先模型</td>
+</tr>
+<tr>
+<td><strong>Mistral (S)</strong></td>
+<td>~131k</td>
+<td>阿拉伯语（2.15，PCW 0.660）最佳</td>
+<td>英（1.59）、中（1.78）落后</td>
+<td>阿拉伯语/中东语系侧重场景</td>
+</tr>
+</tbody>
+</table></div>
+<div class="takeaway"><p><strong>数学与代码领域的特殊规则：数字切分（Number Tokenization）</strong></p>
+<p>高压缩率并非在所有领域都是绝对最优解。对于算术推理，现代分词器普遍强制<strong>单数字切分</strong>（如 PaLM、DeepSeek-V2 将 <code>&quot;123&quot;</code> 拆成 <code>[&quot;1&quot;,&quot;2&quot;,&quot;3&quot;]</code>）或<strong>限定三位以内数字块</strong>（如 Llama 3 将 1–999 编为独立 Token）。若允许 BPE 自由合并任意长数字（如 <code>&quot;342792&quot;</code>），模型将被迫以查表记忆的方式处理海量稀疏数字组合，无法习得十进制逐位进位与对齐运算规则（延伸阅读：<a href="https://huggingface.co/spaces/huggingface/number-tokenization-blog" target="_blank">《From Digits to Decisions》</a>）。</p>
+</div>
+<p><strong>复用 vs. 自训练的鸡生蛋解法</strong>：若目标语种与主流分词器高度重合，优先复用经实战检验的现成分词器；若涉及低资源语种或特殊数据分布，则需在与<strong>最终配比一致的语料</strong>上重训分词器。针对“没有分词器怎么跑数据配比消融”的鸡生蛋困境，工程标准流是：先用初始分词器完成数据配比消融 → 按最终配比重新训练分词器 → 小规模复验下游指标与 Fertility 确有增益后再启动主训练。</p>
+<hr>
+<h2 id="二embedding-绑定权重衰减与-smollm3-3b-架构定型">二、Embedding 绑定、权重衰减与 SmolLM3 3B 架构定型</h2>
+<h3 id="21-tied-vs-untied-embeddings-的参数与梯度动力学">2.1 Tied vs. Untied Embeddings 的参数与梯度动力学</h3>
+<p>对于中小规模模型，大词表（$V = 128{,}256$）下的 Embedding 矩阵占用极高。以隐藏维度 $h = 2{,}048$ 的 3B 模型为例：</p>
+<p>\[
+\text{Params}_{\text{emb, untied}} = 2 \times V \times h = 2 \times 128{,}256 \times 2{,}048 \approx 525.3\text{M} \quad (\approx 17.5\%\text{ 总参数量})
+\]</p>
+<p>\[
+\text{Params}_{\text{emb, tied}} = V \times h = 128{,}256 \times 2{,}048 \approx 262.7\text{M} \quad (\approx 8.8\%\text{ 总参数量})
+\]</p>
+<p>采用 <strong>Tied Embeddings（输入输出权重共享 $W_{\text{out}} = W_{\text{in}}^\top$）</strong> 直接省出超过 <strong>262M 参数配额</strong>，这些参数可以全部重新分配给深层 Transformer Block（Attention + SwiGLU FFN），显著提升单位参数的表征深度。</p>
+<p>但 Tied Embeddings 会引入独特的梯度耦合与范数问题：</p>
+<ul>
+<li><strong>输入侧稀疏梯度 vs. 输出侧密集梯度</strong>：在输入查表层，一个 Batch 内只有出现过的 Token 对应的行会收到非零梯度；但在输出 LM Head 的 Cross-Entropy 反向传播中，由于 Softmax 分母遍历整个词表，<strong>词表中全部 $V$ 行在每一步都会收到负向推离梯度</strong>（未作为目标的 Token 权重向量被持续推离当前隐状态）。</li>
+<li><strong>移除 Embedding Weight Decay（OLMo 2 技巧）</strong>：若对 Embedding 施加标准 Weight Decay（如 <code>0.1</code>），低频 Token 的向量范数会被持续压缩，与高频 Token 的范数拉大鸿沟，进而导致 Softmax Logits 尺度失衡与训练发散。SmolLM3 消融证实，<strong>将 Embedding 层的 Weight Decay 置为 0</strong> 在无损下游性能的同时，显著降低了 Embedding 范数波动，增强了长程训练稳定性。</li>
+</ul>
+<h3 id="22-smollm3-3b-的增量消融链与端侧-dense-决策">2.2 SmolLM3 3B 的增量消融链与端侧 Dense 决策</h3>
+<p>SmolLM3 锚定 <strong>3B 参数</strong>以兼顾手机端部署与强推理/多语言/长上下文能力。之所以坚持 <strong>Dense Transformer</strong> 而非 MoE，除了当时 Nanotron 尚未支持 MoE 之外，核心硬件制约在于<strong>端侧推理是典型的显存容量与带宽受限（Memory-Bound）场景</strong>：稀疏 MoE 虽减少了 FLOPs，但端侧解码仍需将全部专家权重常驻手机 RAM，总内存占用反而远超同激活参数量的稠密模型。</p>
+<p>SmolLM3 的最终架构并非一次性堆砌，而是以 SmolLM2 1.7B 为底、以 Qwen2.5-3B 布局在 100B Token 上建立 3B 基线，严格按照<strong>“成熟特性先行 → 前沿改动后置”</strong>的顺序执行增量消融验证：</p>
+<pre><code class="hljs language-text">[3B Baseline (100B tok)]
+   ├──► 1. Llama 3.2 Tokenizer (V = 128k，六语 Fertility 与参数占比最优解)
+   ├──► 2. Tied Embeddings (节省 ~262M 参数给主干网络)
+   ├──► 3. GQA (4 KV Groups，3B×100B 复验追平 MHA，KV Cache 压缩至 1/4)
+   ├──► 4. Intra-Document Attention Masking (阻断跨文档注意力，提升长序列吞吐与稳定性)
+   ├──► 5. Hybrid NoPE/RoPE (每 4 层 1 层 NoPE，提升长上下文外推且不损短文本)
+   ├──► 6. Remove Weight Decay on Embeddings (降低 Embedding 范数，防发散)
+   └──► 7. Deep Layout Choice (Qwen2.5-3B vs Llama 3.2-3B vs Falcon3-H1-3B 同 Loss 下选更深网络，押注 Petty et al. 2024 组合泛化红利)
+</code></pre>
+<div class="algorithm"><p><strong>架构交战法则（工程纪律清单）</strong></p>
+<ol>
+<li><strong>部署目标反推架构</strong>：端侧内存受限选 Dense + GQA + Tied Embeddings；云端高吞吐集群才重点考量 MoE / MLA。</li>
+<li><strong>务实与创新平衡</strong>：果断拥抱经大规模验证的刚性收益（GQA、Doc Masking、Hybrid NoPE），克制追逐边缘收益论文。</li>
+<li><strong>增量受控消融 + 目标规模复验</strong>：每次只改一个变量，验证通过后合入新基线；小规模结论存在尺度漂移，有条件必须在目标参数量级复验。</li>
+</ol>
+</div>
+<hr>
+<h2 id="三优化器深度剖析adamw-显存账本与-muon-二阶几何">三、优化器深度剖析：AdamW 显存账本与 Muon 二阶几何</h2>
+<p>在当前 LLM 预训练格局中，除 Kimi K2、GLM-4.5 等少数前沿模型启用了 <strong>Muon</strong> 外，绝大多数模型仍固守 <strong>AdamW</strong>。这背后并非简单的路径依赖，而是<strong>规模化风险与公平对比成本极高</strong>——正如斯坦福 Marin 团队（Wen 等，2025）指出的，大量声称超越 AdamW 的论文实则是在对比未充分调优的弱 AdamW 基线；更换优化器意味着必须重新支付昂贵的多维超参数网格搜索成本。</p>
+<h3 id="31-混合精度训练的优化器显存账本">3.1 混合精度训练的优化器显存账本</h3>
+<p>对于总参数量为 $\Phi$ 的模型，在主流 BF16 混合精度训练（配合 FP32 Master Weights 防止小梯度更新在 BF16 7-bit 尾数下舍入消失）中，不同优化器的每参数静态显存开销如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>显存组成部分</th>
+<th>数据精度</th>
+<th>AdamW 占用（Bytes/Param）</th>
+<th>Muon（2D 权重）占用（Bytes/Param）</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>模型前向权重</td>
+<td>BF16</td>
+<td>$2\Phi$</td>
+<td>$2\Phi$</td>
+<td>前向/反向矩阵乘输入</td>
+</tr>
+<tr>
+<td>反向梯度缓冲区</td>
+<td>BF16 / FP32</td>
+<td>$2\Phi$（或 $4\Phi$）</td>
+<td>$2\Phi$（或 $4\Phi$）</td>
+<td>梯度累积通常在 FP32 中执行</td>
+</tr>
+<tr>
+<td>Master Weights</td>
+<td>FP32</td>
+<td>$4\Phi$</td>
+<td>$4\Phi$</td>
+<td>维护高精度权重更新</td>
+</tr>
+<tr>
+<td>一阶动量 $m_t$ / $B_t$</td>
+<td>FP32</td>
+<td>$4\Phi$</td>
+<td>$4\Phi$（可降至 BF16 $2\Phi$）</td>
+<td>历史梯度指数移动平均</td>
+</tr>
+<tr>
+<td>二阶矩估计 $v_t$</td>
+<td>FP32</td>
+<td>$4\Phi$</td>
+<td><strong>$0$</strong></td>
+<td>Muon 无逐元素二阶矩缓存</td>
+</tr>
+<tr>
+<td><strong>静态状态总计</strong></td>
+<td>—</td>
+<td><strong>$16\Phi$</strong>（FP32 梯度时 $18\Phi$）</td>
+<td><strong>$12\Phi$</strong>（BF16 动量时可低至 $10\Phi$）</td>
+<td>3B 模型 AdamW 静态状态约 <strong>48 GB</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>在分布式数据并行（DP 规模为 $N_d$）下，借助 ZeRO 分片：</p>
+<ul>
+<li><strong>ZeRO-1（仅切分优化器状态）</strong>：单卡显存降至 $2\Phi + 2\Phi + \frac{12\Phi}{N_d}$（AdamW）；</li>
+<li><strong>ZeRO-2（切分优化器 + 梯度）</strong>：单卡显存降至 $2\Phi + \frac{14\Phi}{N_d}$；</li>
+<li><strong>ZeRO-3 / FSDP（全切分）</strong>：单卡静态显存降至 $\frac{16\Phi}{N_d}$。</li>
+</ul>
+<h3 id="32-adamw为何必须解耦权重衰减decoupled-weight-decay">3.2 AdamW：为何必须解耦权重衰减（Decoupled Weight Decay）？</h3>
+<p>回顾经典“铁三角”配置：$\beta_1 = 0.9$，$\beta_2 = 0.95$，Grad Norm Clipping $= 1.0$，Weight Decay $\lambda = 0.1$（Llama 3 405B 降至 $0.01$）。Llama 1/2/3 与 DeepSeek-V1/V2/V3 几乎原封不动沿用了这组超参。</p>
+<p>为什么不能直接在损失函数上加 L2 正则项 $\frac{\lambda}{2}\|\theta\|^2$ 来使用标准 Adam？我们来做一步精确推导：</p>
+<ul>
+<li>若采用 <strong>L2 正则化的 Adam</strong>，正则项梯度 $\lambda \theta_{t-1}$ 会混入一阶梯度 $g_t^{\text{reg}} = g_t + \lambda \theta_{t-1}$，进而同时进入二阶矩分母 $\sqrt{\hat{v}_t}$：
+\[
+  \Delta \theta_t^{\text{Adam+L2}} = -\eta \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon} - \eta \frac{\lambda}{\sqrt{\hat{v}_t} + \epsilon} \theta_{t-1}
+  \]
+可见<strong>历史梯度越大的参数（$\hat{v}_t$ 越大），其实际承受的权重衰减系数 $\frac{\lambda}{\sqrt{\hat{v}_t}}$ 反而越小</strong>，正则化强度被自适应分母严重扭曲！</li>
+<li><strong>AdamW</strong> 将衰减项彻底移出自适应分母之外：
+\[
+  \theta_t = (1 - \eta \lambda)\theta_{t-1} - \eta \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon}
+  \]
+所有参数在每一步承受完全一致的相对衰减率 $\eta\lambda$，使权重衰减回归纯粹的指数移动平均几何解释。</li>
+</ul>
+<h3 id="33-muon矩阵极分解与-newton-schulz-二阶预处理">3.3 Muon：矩阵极分解与 Newton-Schulz 二阶预处理</h3>
+<p>AdamW 将参数展平为一维向量，仅用对角阵 $\mathrm{diag}(\hat{v}_t)^{-1/2}$ 做坐标轴对齐的预处理；而 <strong>Muon</strong> 将每个 2D 权重层（Attention QKV/O 投影、FFN 投影矩阵）视作完整线性算子，在矩阵空间执行正交化更新：</p>
+<p>\[
+\begin{aligned}
+G_t &= \nabla_{\theta}\mathcal{L}_t(\theta_{t-1}) \\
+B_t &= \mu\, B_{t-1} + G_t \\
+O_t &= \mathrm{NewtonSchulz5}(B_t) \ \approx\ U V^\top \quad \text{if } B_t = U\Sigma V^\top \text{ (SVD)} \\
+\theta_t &= \theta_{t-1} - \eta\, O_t
+\end{aligned}
+\]</p>
+<p>为什么没有显式计算 Hessian 矩阵的 Muon 却被归类为<strong>二阶方法</strong>？关键就在矩阵极分解 $O_t = U V^\top = B_t (B_t^\top B_t)^{-1/2}$：</p>
+<ol>
+<li><strong>隐式二阶预处理</strong>：$(B_t^\top B_t)^{-1/2}$ 相当于对梯度动量矩阵做白化（Whitening），类似于无历史累积的矩阵级 Shampoo 预处理器，直接对齐矩阵的行/列子空间几何结构。</li>
+<li><strong>5 步 Newton-Schulz 快速近似（避免 GPU 上极慢的 SVD）</strong>：精确 SVD 在 GPU 上无法充分利用 Tensor Core，Muon 先对动量归一化 $X_0 = B_t / \|B_t\|_F$（使所有奇异值落入 $(0, 1]$），然后仅迭代 5 次奇数次矩阵多项式：
+\[
+   X_{k+1} = a X_k + b (X_k X_k^\top) X_k + c (X_k X_k^\top)^2 X_k
+   \]
+选取优化系数（如 Keller Jordan 推荐的 $a=3.4445,\ b=-4.7750,\ c=2.0315$），可在 BF16 下用纯 GEMM 算子在 5 步内把 $(0,1]$ 内所有非零奇异值迅速压扁至接近 $1$，直接输出近似正交阵 $UV^\top$。<button type="button" class="fn-ref" id="fnref-2" data-fn="2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 深度推导参阅 <a href="https://kellerjordan.github.io/posts/muon/" target="_blank">Keller Jordan 的 Muon 博客</a>、<a href="https://jeremybernste.in/writing/deriving-muon" target="_blank">Jeremy Bernstein 的推导</a> 与 <a href="https://www.youtube.com/watch?v=bO5nvE289ec" target="_blank">Jia-Bin Huang 的视频讲解</a>。</span></li>
+<li><strong>各向同性步长（Isotropic Steps）与大 Batch 容忍度</strong>：丢弃奇异值 $\Sigma$ 强迫更新在所有有效特征方向上等步长推进——原本因奇异值极小而被“锁死”的低方差特征方向得以充分探索，同时极大缓解了大 Batch Size 下主导奇异方向过拟合导致的梯度退化问题。</li>
+</ol>
+<details class="problem-details"><summary>自测思考题：为什么 Muon 不能直接用于 Embedding 层与 LayerNorm？</summary><div class="details-body"><p><strong>解答思路</strong>：</p>
+<ol>
+<li><strong>LayerNorm / RMSNorm 的权重是一维向量</strong>（shape <code>[h]</code>），不存在二维行/列子空间矩阵结构，无法对其做非平凡正交化；</li>
+<li><strong>Embedding / LM Head 的矩阵梯度具有极端稀疏性与各向异性</strong>（每个 Batch 中只有部分高频 Token 收到强梯度，大量低频 Token 梯度接近 0），若对其做强制正交化（将极小奇异值强行放大至 1），会把数值噪声剧烈放大并摧毁低频 Token 表征。因此生产实践中（如 Kimi K2、GLM-4.5），通常对所有隐藏层 2D 权重矩阵使用 Muon，而对 Embedding、LM Head 和 1D 归一化参数混合使用 AdamW。</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="四学习率调度wsd-vs-cosine与退火动力学">四、学习率调度（WSD vs. Cosine）与退火动力学</h2>
+<p>学习率控制每步参数更新步幅：过小则收敛停滞、烧光算力；过大则跨越极小值甚至发散。现代 LLM 通常采用固定步数 Warmup（如 2,000 步；极短消融取总步数 1%–5%），核心差异在于 Warmup 之后的衰减形态。</p>
+<h3 id="41-交互实验室wsd-三阶段-token-与步数预算计算器">4.1 交互实验室：WSD 三阶段 Token 与步数预算计算器</h3>
+<p>拖动下方滑块，实时探索总训练量 $D$、WSD 退火占比以及全局 Batch Size 如何共同决定 Stable 阶段 Token、高质量退火（Decay）阶段 Token、总优化器步数以及 3B 模型的过训练倍率：</p>
+<div data-widget="smol-wsd-calc"></div>
+<h3 id="42-超越余弦衰减wsd-与-deepseek-多阶段调度">4.2 超越余弦衰减：WSD 与 DeepSeek 多阶段调度</h3>
+<p>传统<strong>余弦衰减（Cosine Decay，Loshchilov &amp; Hutter，2017）</strong>要求在开训第 0 步就硬编码总训练步数 $T_{\max}$：一旦中途增配算力想延长训练，或希望在同一条主线上采样不同 Token 量级的缩放律点，余弦曲线便无能为力（当年 Kaplan 等（2020）正是因为用固定周期的余弦调度跑不同 Token 量实验，才严重低估了数据规模的重要性，直到 Chinchilla 才修正）。</p>
+<p><strong>Warmup–Stable–Decay（WSD，Hu 等，2024）</strong>与 <strong>Multi-Step（DeepSeek LLM，2024）</strong>打破了这一枷锁：在 80%–90% 的主训练期间维持恒定高学习率 $\eta_{\max}$，仅在末尾 10%–20% 的冷却窗口集中衰减。</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e29_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>图 3-3：Cosine、WSD 与 Multi-Step 三种主流学习率调度曲线对比</figcaption></figure>
+<p>而在 DeepSeek 系列模型演进中，团队还进一步微调了阶段切分：DeepSeek LLM 采用 <code>80/10/10</code> 两级台阶；DeepSeek-V2 改为 <code>60/30/10</code> 给首段衰减留足消化期；DeepSeek-V3 则采用“前 67% 恒定 → 67%–97% 余弦衰减 → 短暂低平台恒定 → 末尾骤降”的混合曲线（注意 V2/V3 报告均未给出该改动的受控消融，工程起步推荐从简洁的 WSD 或 Multi-Step 着手）。</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e30_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>图 3-4：DeepSeek LLM、DeepSeek-V2 与 DeepSeek-V3 学习率调度曲线演进</figcaption></figure>
+<h3 id="43-wsd-退火动力学与消融实测">4.3 WSD 退火动力学与消融实测</h3>
+<p>在 SmolLM 团队的受控消融中，对比了标准 Cosine 与两种冷却占比的 WSD（10% 退火 vs. 20% 退火）：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e31_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>图 3-5：Cosine 与 WSD（10% / 20% 退火）训练 Loss 曲线对比</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e32_d3-six-line-charts.html" style="width:100%;height:560px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>图 3-6：Cosine 与 WSD（10% / 20% 退火）六项核心下游基准评测曲线对比</figcaption></figure>
+<div class="takeaway"><p><strong>深度机理：为什么 WSD 稳定期 Loss 明显落后于 Cosine，却在最后 10% 窗口呈近似线性暴跌并稳稳追平？</strong></p>
+<p>从高维 Loss Landscape 的<strong>“狭长河谷（River-Valley）”几何模型</strong>（Wen 等，2024）可以精准解释这一现象：</p>
+<ol>
+<li><strong>稳定期（High LR $\eta_{\max}$）</strong>：LLM 的损失地形如同一条沿“河流方向（低曲率、小特征值）”绵延、但在“两岸峭壁方向（高曲率、大特征值）”极其陡峭的峡谷。维持恒定高学习率 $\eta_{\max}$，使参数在低曲率河流方向保持极高的全局推进速度，但同时必然在陡峭峭壁之间剧烈来回反弹——这种高频振荡贡献了很高的瞬时超额损失 $\Delta \mathcal{L}_{\text{osc}} \propto \eta_{\max} \cdot \mathrm{tr}(H_{\perp})$，导致稳定期观测到的 Loss 与 HellaSwag 分数显著落后于已经开始降 LR 的 Cosine。</li>
+<li><strong>退火期（Decay Phase, $\eta \to 0$）</strong>：一旦进入最后 10%–20% 退火窗口，学习率迅速压低，峭壁方向的振荡能量瞬间被阻尼耗散，权重几乎垂直沉降到河床最深处——因此表观上表现为 Loss 呈近似直线陡降，在终点完全追平甚至反超 Cosine！</li>
+<li><strong>实战铁律</strong>：正因存在 $\Delta \mathcal{L}_{\text{osc}}$ 振荡偏差，<strong>绝对不可直接拿 WSD 稳定期的中间 Checkpoint 去和 Cosine 模型比分数</strong>；必须从该 Checkpoint 分叉执行一段短退火（Branch Cooldown）后再评测！</li>
+</ol>
+</div>
+<h3 id="44-峰值学习率扫描lr-sweep与稳定性边界">4.4 峰值学习率扫描（LR Sweep）与稳定性边界</h3>
+<p>最优学习率同时受模型规模与训练时长制约。在进入缩放律预测之前，先用低成本短程 Sweep 迅速划定安全边界至关重要。下图展示了 1B 消融模型（45B Token）在 <code>1e-4</code>、<code>5e-4</code>、<code>5e-3</code>、<code>5e-2</code> 四个量级下的表现：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e33_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>图 3-7：1B 消融模型（45B Token）四档学习率扫描的训练 Loss 曲线</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e34_d3-six-line-charts.html" style="width:100%;height:560px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>图 3-8：1B 消融模型四档学习率扫描的六项下游基准曲线</figcaption></figure>
+<ul>
+<li><code>5e-2</code>：越过最大曲率稳定边界（$\eta > 2/\lambda_{\max}$），开局即发散报废；</li>
+<li><code>1e-4</code>：过于保守，相同 Token 下有效优化位移不足，收敛明显落后；</li>
+<li><code>5e-4</code> 与 <code>5e-3</code>：落入宽阔的优良收敛区间。</li>
+</ul>
+<p>放大至 SmolLM3 的 <strong>3B × 100B Token（AdamW + WSD）</strong> 消融时，团队发现 <code>2e-4</code> 显著优于 <code>1e-4</code>，而 <code>3e-4</code> 仅带来微弱边际收益却大幅抬升超长 11T 训练的发散风险，最终果断定格在 <strong><code>2e-4</code></strong>。</p>
+<hr>
+<h2 id="五批大小batch-size梯度噪声尺度与临界批大小">五、批大小（Batch Size）、梯度噪声尺度与临界批大小</h2>
+<p>批大小 $B$ 连接着分布式集群的<strong>系统吞吐率</strong>（Hardware Efficiency）与优化过程的<strong>样本利用率</strong>（Data Efficiency）。</p>
+<h3 id="51-临界批大小-btextcrit-与梯度噪声尺度推导">5.1 临界批大小 $B_{\text{crit}}$ 与梯度噪声尺度推导</h3>
+<p>McCandlish 等（2018）从二阶泰勒展开出发，严格刻画了小批量随机梯度下降在单步更新中的期望损失下降量。设单样本梯度 $\tilde{g}^{(i)}$ 满足期望 $\mathbb{E}[\tilde{g}^{(i)}] = g$、协方差 $\mathrm{Cov}(\tilde{g}^{(i)}) = \Sigma$，则批大小为 $B$ 的平均梯度满足：</p>
+<p>\[
+\tilde{g}_B = \frac{1}{B}\sum_{i=1}^B \tilde{g}^{(i)}, \qquad \mathbb{E}[\tilde{g}_B] = g, \qquad \mathrm{Cov}(\tilde{g}_B) = \frac{\Sigma}{B}
+\]</p>
+<p>将损失函数在当前权重处做二阶展开（Hessian 为 $H$），单步更新 $\Delta w = -\eta \tilde{g}_B$ 的期望损失下降为：</p>
+<p>\[
+\mathbb{E}[\Delta \mathcal{L}] \approx -\eta \|g\|^2 + \frac{1}{2}\eta^2 \left( g^\top H g + \frac{\mathrm{tr}(H\Sigma)}{B} \right)
+\]</p>
+<p>对步长 $\eta$ 求导并令其为零，可得当前批大小 $B$ 下的最优学习率与最大单步损失下降量：</p>
+<p>\[
+\eta_{\text{opt}}(B) = \frac{\eta_{\max}}{1 + B_{\text{noise}}/B}, \qquad \text{其中梯度噪声尺度 } B_{\text{noise}} \triangleq \frac{\mathrm{tr}(H\Sigma)}{g^\top H g} \approx B_{\text{simple}} = \frac{\mathrm{tr}(\Sigma)}{\|g\|^2}
+\]</p>
+<p>由此直接推导出抵达同一目标 Loss 所需<strong>总优化步数 $S$</strong> 与<strong>总消耗数据量 $E = B \cdot S$</strong> 之间的双曲帕累托前沿：</p>
+<p>\[
+\left(\frac{S}{S_{\min}} - 1\right)\left(\frac{E}{E_{\min}} - 1\right) = 1, \qquad \text{且 } S = S_{\min}\left(1 + \frac{B_{\text{noise}}}{B}\right), \quad E = E_{\min}\left(1 + \frac{B}{B_{\text{noise}}}\right)
+\]</p>
+<ul>
+<li><strong>低批量区（$B \ll B_{\text{noise}}$）</strong>：$E \approx E_{\min}$，增大 $B$ 几乎不浪费任何 Token，同时步数 $S$ 成比例缩减、集群吞吐飙升；</li>
+<li><strong>临界点（$B = B_{\text{crit}} \approx B_{\text{noise}}$）</strong>：步数与数据量同时落在理想极限的 $2\times$ 拐点；</li>
+<li><strong>过批量区（$B \gg B_{\text{noise}}$）</strong>：步数趋近 $S_{\min}$ 不再显著减少，但消耗的总 Token 数 $E$ 线性暴涨——虽然多堆卡可能缩短一点墙钟时间，却造成巨额算力与金钱浪费。</li>
+</ul>
+<h3 id="52-平方根学习率缩放律与在线分叉校验">5.2 平方根学习率缩放律与在线分叉校验</h3>
+<p>考察单步参数更新的方差 $\mathrm{Var}(\Delta w) \propto \eta^2 \frac{\Sigma}{B}$。为了在放大批大小 $k$ 倍时维持更新噪声方差恒定，学习率应遵循<strong>平方根缩放法则（Square Root LR Scaling）</strong>：</p>
+<p>\[
+B \;\rightarrow\; k B \quad\Longrightarrow\quad \eta \;\rightarrow\; \sqrt{k}\,\eta
+\]</p>
+<p>（注：关于 SGD/AdamW/Muon 不同梯度范数假设下为何分别呈现线性缩放与平方根缩放的严谨证明，可参阅苏剑林<a href="https://kexue.fm/archives/11260" target="_blank">《科学空间》专题推导</a>。）</p>
+<p>然而实战中，AdamW 的 $\beta_1, \beta_2$ 动量平滑时间尺度会与 $B$ 耦合，且直接估算的 $B_{\text{simple}}$ 既含噪又往往低估真实临界批大小。Merrill 等（2025）给出了极具工程实用性的<strong>短暂分叉验证法</strong>：</p>
+<ol>
+<li>保持原批大小基线继续运行；</li>
+<li>分叉出一条新分支，增大批大小、按 $\sqrt{k}$ 重缩放学习率、<strong>重置优化器状态并重新短 Warmup</strong>；</li>
+<li>在预设观察窗口内对比两条分支在相同 Token 下的 Loss 曲线——仅当二者在容差内完全重合时，才正式切换至大 Batch Size。</li>
+</ol>
+<h3 id="53-临界批大小的动态演化与-batch-size-warmup">5.3 临界批大小的动态演化与 Batch Size Warmup</h3>
+<p>观察 $B_{\text{simple}} = \frac{\mathrm{tr}(\Sigma)}{\|g\|^2}$ 可以发现一个关键推论：<strong>临界批大小并不是常量，而是随训练推进持续增大的</strong>。</p>
+<ul>
+<li><strong>训练初期</strong>：模型距离最优解极远，真实梯度方向明确且幅值巨大（$\|g\|^2$ 极大），因此 $B_{\text{simple}}$ 很小，初期强行开大 Batch 会浪费数据；</li>
+<li><strong>训练中后期</strong>：模型逐步逼近谷底，确定性梯度 $\|g\|^2$ 显著衰减，随机采样噪声占比上升，$B_{\text{simple}}$ 大幅扩张，此时大 Batch 才释放高数据效率。</li>
+</ul>
+<p>这正是现代超大规模训练引入 <strong>Batch Size Warmup</strong> 的第一性原理：</p>
+<ul>
+<li><strong>DeepSeek-V3</strong>：前 ~469B Token 采用 <code>12.6M</code> 全局批大小，随后爬升至 <code>62.9M</code> 直至终局；</li>
+<li><strong>MiniMax-01</strong>：以 Loss 作为 $B_{\text{crit}}$ 的代理指标，末期将批大小拉升至惊人的 <code>128M</code> Token，且<strong>刻意不调高学习率</strong>——根据 $\eta / \sqrt{B}$ 的等效信噪比，不提 LR 的加倍 Batch 直接起到了等效学习率衰减的作用！</li>
+</ul>
+<hr>
+<h2 id="六超参数缩放律与模型数据缩放律chinchilla-vs-over-training">六、超参数缩放律与模型/数据缩放律（Chinchilla vs. Over-training）</h2>
+<h3 id="61-计算预算-c-approx-6nd-的精确矩阵乘拆解">6.1 计算预算 $C \approx 6ND$ 的精确矩阵乘拆解</h3>
+<p>为什么 Transformer 预训练每参数每 Token 的标准算力估算是 <strong>6 FLOPs</strong>？以单个线性投影层 $Y = X W$（参数量 $P = d_{\text{in}} \cdot d_{\text{out}}$，处理 $T$ 个 Token）为例：</p>
+<ul>
+<li><strong>前向传播（Forward）</strong>：$Y = X W$ 包含 $T \cdot d_{\text{in}} \cdot d_{\text{out}}$ 次乘加（MAC），即 <strong>$2 P T$ FLOPs</strong>；</li>
+<li><strong>反向传播——激活梯度（Backward wrt $X$）</strong>：$\nabla_X = \nabla_Y W^\top$，同样消耗 <strong>$2 P T$ FLOPs</strong>；</li>
+<li><strong>反向传播——权重梯度（Backward wrt $W$）</strong>：$\nabla_W = X^\top \nabla_Y$，同样消耗 <strong>$2 P T$ FLOPs</strong>；</li>
+<li><strong>合计</strong>：$(2 + 2 + 2) P T = 6 P T$。对全网非 Embedding 参数（及主干投影）求和，即得经典近似 <strong>$C \approx 6 N D$</strong>。（注：当序列长度 $L$ 极大如 32k/64k、或引入 MoE 稀疏激活与激活重计算 Recompute 时，需将 Attention 二次项 $12 n_{\text{layer}} h L D$ 及重计算前向开销额外计入，精确实现参见 Megatron-LM 的 <a href="https://github.com/NVIDIA/Megatron-LM/blob/f34fa11af6f5dc65f5342f2a785c3227446cebfd/megatron/training/training.py#L158"><code>num_floating_point_operations</code></a>。）</li>
+</ul>
+<h3 id="62-deepseek-llm-超参数缩放律与宽阔甜点区">6.2 DeepSeek LLM 超参数缩放律与宽阔“甜点区”</h3>
+<p>利用 WSD 的可延展性，跨越 $10^{17}$ 至 $2\times 10^{19}$ FLOPs 多个算力档位扫描 $(\eta, B)$，筛选出落在各档最佳验证 Loss $0.25\%$ 容差内的所有近最优配置，在对数-对数坐标下即可拟合出清晰的幂律直线（下图为 DeepSeek LLM 实测结果）：</p>
+<figure class="book-figure"><img src="../../assets/images/image_2471384e-bcac-8059-84a4-d4ce5ae3847c.png" alt="DeepSeek LLM 超参数缩放律拟合结果：最优批大小与最优学习率随计算预算 C（FLOPs）变化的对数-对数幂律曲线" loading="lazy" /><figcaption>DeepSeek LLM 超参数缩放律拟合结果：最优批大小与最优学习率随计算预算 C（FLOPs）变化的对数-对数幂律曲线</figcaption></figure>
+<p>两大核心工程启示：</p>
+<ol>
+<li><strong>演进方向</strong>：随着总算力 $C$ 提升，最优学习率 $\eta_{\text{opt}}(C)$ 单调下降（需要更稳健的精细步长），最优批大小 $B_{\text{opt}}(C)$ 单调上升（需要更高信噪比的梯度估计）。</li>
+<li><strong>宽阔甜点区（Broad Sweet Spot）</strong>：在给定 $C$ 下，验证 Loss 关于超参数是一片平缓的宽盆地而非尖锐针尖——这意味着你无需执着于把 LR 调到小数点后三位，只需落入甜点区，并可在 $B_{\text{opt}}$ 与 $B_{\text{crit}}$ 之间向集群吞吐最优值微调（例如 SmolLM3 在 2M–4M 间实测性能持平，故直接取吞吐最高的 <strong><code>2.36M</code> Token</strong>）。</li>
+</ol>
+<h3 id="63-smollm3-的优化器定型与工程纪律">6.3 SmolLM3 的优化器定型与工程纪律</h3>
+<p>在 1B × 100B Token 消融中，精调后的 Muon 与 AdEMAMix 确实在最终 Loss 上胜过 AdamW，但 Muon 对学习率高度敏感；放大到 3B 时，Muon 与 AdEMAMix 均出现了更频繁的发散（可能与后期才定位到的并行 Bug 有关，见<a href="../training-marathon/">《预训练马拉松》</a>）。最终 SmolLM3 选择了极致稳健的组合：<strong>AdamW（$\beta_1=0.9, \beta_2=0.95, \lambda=0.1, \text{clip}=1.0$）+ WSD（10% 退火）+ 峰值 LR <code>2e-4</code> + 全局 Batch Size <code>2.36M</code></strong>。</p>
+<div class="algorithm"><p><strong>超参调优交战法则：完成胜于完美（Done is better than perfect）</strong></p>
+<ul>
+<li><strong>ROI 最高的是数据策展，而非抠小数点级的优化器调参</strong>：花数周死磕新优化器换取 0.5% Loss 收益，远不如将同等算力投入高质量数据配比。</li>
+<li><strong>性能持平时，无条件向灵活性与稳定性倾斜</strong>：WSD 与成熟 AdamW 的工程容错率，在长达数周的百卡训练中价值连城。</li>
+<li><strong>为探索期设立硬性截止日期</strong>：永远还有下一个新论文可以消融，但停留在实验表上的“完美架构”永远赢不了真正训完上线的模型。</li>
+</ul>
+</div>
+<figure class="book-figure"><img src="../../assets/images/Capture_decran_2025-10-27_a_22_10_05_2991384e-bcac-802a-a6e6-dab0f9f410ec.png" alt="“再多做一次消融不会有事的！（剧透：出大事了。）”——源自 sea_snell 的经典梗图" loading="lazy" /><figcaption>“再多做一次消融不会有事的！（剧透：出大事了。）”——源自 sea_snell 的经典梗图</figcaption></figure>
+<p><button type="button" class="fn-ref" id="fnref-3" data-fn="3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 梗图出处：<a href="https://x.com/sea_snell/status/1905163154596012238" target="_blank">sea_snell on X</a>。</span></p>
+<h3 id="64-kaplan-vs-chinchilla-数学推导与推理感知过训练over-training">6.4 Kaplan vs. Chinchilla 数学推导与推理感知过训练（Over-training）</h3>
+<p>步入算力受限纪元后，核心战略问题是给定预算 $C = 6ND$ 下如何切分参数量 $N$ 与数据量 $D$。Chinchilla（Hoffmann 等，2022）用可约与不可约熵分解建模预训练交叉熵损失：</p>
+<p>\[
+L(N, D) = E + \frac{A}{N^\alpha} + \frac{B}{D^\beta}
+\]</p>
+<p>其中 $E \approx 1.69$ 为自然语言的不可约熵下界，实证拟合指数 $\alpha \approx 0.34,\ \beta \approx 0.28$（非常接近对称）。利用拉格朗日乘数法在 $6ND = C$ 约束下求极小值：</p>
+<p>\[
+\mathcal{J}(N, D, \mu) = E + \frac{A}{N^\alpha} + \frac{B}{D^\beta} + \mu (6ND - C)
+\]</p>
+<p>分别对 $N$ 与 $D$ 求偏导置零可得 $\alpha A N^{-\alpha} = \beta B D^{-\beta}$，联立 $D = C/(6N)$ 即解出<strong>训练计算最优缩放律</strong>：</p>
+<p>\[
+N_{\text{opt}}(C) \propto C^a, \qquad D_{\text{opt}}(C) \propto C^b, \qquad a = \frac{\beta}{\alpha + \beta} \approx 0.45\text{–}0.50, \quad b = \frac{\alpha}{\alpha + \beta} \approx 0.50\text{–}0.55
+\]</p>
+<ul>
+<li><strong>Kaplan 等（2020）的偏差</strong>：因固定余弦调度周期导致低估数据回报，得出偏斜的 $a \approx 0.73,\ b \approx 0.27$，催生了 175B 参数仅训 300B Token（$D/N \approx 1.7$）的 GPT-3；</li>
+<li><strong>Chinchilla（2022）修正</strong>：$N$ 与 $D$ 应近似等比例放大，最优 Token/参数比约为 <strong>$D/N \approx 20$</strong>（175B 模型本应训练 3.7T Token）。</li>
+</ul>
+<h4>为何现代小模型全面“违背”Chinchilla，疯狂过训练？</h4>
+<p>Chinchilla 只最小化了<strong>一次性训练算力</strong> $C_{\text{train}} = 6ND$，完全忽略了模型上线后长达数年的<strong>海量推理总算力</strong>！设模型全生命周期累计生成推理 Token 数为 $D_{\text{inf}}$（推理每 Token 消耗约 $2N$ FLOPs），则全生命周期总算力成本为（Sardana 等，2025）：</p>
+<p>\[
+C_{\text{total}}(N, D) = C_{\text{train}} + C_{\text{infer}} \approx 6 N D + 2 N D_{\text{inf}} = 2 N (3D + D_{\text{inf}})
+\]</p>
+<p>对于面向全球开发者开源下载的 3B 模型，$D_{\text{inf}}$ 往往达到数百 T 甚至 P 级 Token（$D_{\text{inf}} \gg 3D$）。此时固定目标性能 $L(N, D) = L^*$ 最小化 $C_{\text{total}}$，最优策略必然大幅压缩参数量 $N$、并将 $D$ 推高至 Chinchilla 最优值的数十乃至数百倍：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>模型</th>
+<th>参数量 $N$</th>
+<th>实际训练量 $D$</th>
+<th>Chinchilla 最优量（$20N$）</th>
+<th>实际 Token/参数比</th>
+<th>过训练倍率（vs. Chinchilla）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPT-3（Kaplan 路线）</td>
+<td>175B</td>
+<td>0.3T</td>
+<td>3.5T</td>
+<td>1.7</td>
+<td>0.086×（严重欠训练）</td>
+</tr>
+<tr>
+<td>Chinchilla（训练最优）</td>
+<td>70B</td>
+<td>1.4T</td>
+<td>1.4T</td>
+<td>20</td>
+<td>1.0×</td>
+</tr>
+<tr>
+<td><strong>SmolLM3</strong></td>
+<td><strong>3B</strong></td>
+<td><strong>11T</strong></td>
+<td><strong>0.06T</strong></td>
+<td><strong>3,667</strong></td>
+<td><strong>~183×</strong></td>
+</tr>
+<tr>
+<td>Qwen3 小模型系列</td>
+<td>~4B</td>
+<td>36T</td>
+<td>0.08T</td>
+<td>9,000</td>
+<td>~450×</td>
+</tr>
+</tbody>
+</table></div>
+<details class="problem-details"><summary>算力账本验算：384 张 H100 × 1 个月 × ~30% MFU 真的刚好够训 3B × 11T Token 吗？</summary><div class="details-body"><p>我们来做一笔硬核集群算力反推：</p>
+<ol>
+<li><strong>纯 $6ND$ 理论算力需求</strong>：
+\[
+   C_{\text{base}} = 6 \times (3 \times 10^9) \times (11 \times 10^{12}) = 1.98 \times 10^{23}\text{ FLOPs}
+   \]
+（若按实际参数量 ~3.08B 并计入长上下文 Attention 二次项与后段 64k 退火，总有效算力约 $2.1\text{–}2.3 \times 10^{23}\text{ FLOPs}$。）</li>
+<li><strong>384×H100 集群有效吞吐</strong>：
+单张 H100 SXM BF16 Tensor Core 稠密峰值为 $989\text{ TFLOPS} = 9.89 \times 10^{14}\text{ FLOPs/s}$。在 30% MFU 下，384 张卡的聚合有效算力为：
+\[
+   P_{\text{eff}} = 384 \times 9.89 \times 10^{14} \times 0.30 \approx 1.139 \times 10^{17}\text{ FLOPs/s}
+   \]</li>
+<li><strong>纯计算挂钟时长</strong>：
+\[
+   T_{\text{compute}} = \frac{1.98 \times 10^{23}}{1.139 \times 10^{17}} \approx 1.738 \times 10^6\text{ s} \approx 20.1\text{ 天}
+   \]
+加上实际 3.08B 参数、长上下文阶段 MFU 下降、周期性 Checkpoint 落盘与节点硬件故障重启损耗（约 20%–35% 运维裕量），总耗时恰好落在 <strong>25–30 天（约 1 个月）</strong>——每一笔硬件账都严丝合缝！</li>
+</ol>
+</div></details>
+<div class="takeaway"><p><strong>过训练并非没有下限：临界模型规模（Critical Model Size）</strong></p>
+<p>尽管生产级小模型普遍极致过训练，缩放律依然拥有不可替代的两大实战价值：（1）为小规模消融提供高效的 Chinchilla 最优配比基线；（2）预警 Harm de Vries 在 <a href="https://www.harmdevries.com/post/model-size-vs-compute-overhead/">《Go Smol or Go Home》</a> 中指出的<strong>临界模型规模下界</strong>——观察 $L(N, D) = E + \frac{A}{N^\alpha} + \frac{B}{D^\beta}$，即便将 $D \to \infty$ 使数据项清零，损失仍被容量瓶颈 $E + A/N^\alpha$ 死死锁住。若目标性能要求 $L^* < E + A/N^\alpha$，再怎么堆数据也永远无法跨过那堵容量之墙——这正是 SmolLM3 将规模从 1.7B 抬升至 3B 以解锁复杂推理与多语言能力的根本原因。</p>
+</div>
+<p>至此，模型架构、分词器、优化器、学习率/批大小调度与 3B×11T 规模预算已全部锁死。下一章，我们将进入决定模型能力上限的最大杠杆——<strong>预训练数据策展的艺术</strong>。</p>
+</article>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释</h2><ol><li id="fn-1">延伸参考：Hugging Face《LLM Evaluation Guidebook》的 <a href="https://github.com/huggingface/evaluation-guidebook/blob/main/contents/general-knowledge/tokenization.md" target="_blank">Tokenization 章节</a>，以及 Andrej Karpathy 的 <a href="https://www.youtube.com/watch?v=zduSFxRajkE" target="_blank">《Let's Build the GPT Tokenizer》</a>。 <a class="fn-back" href="#fnref-1">↩ 返回正文</a></li><li id="fn-2">深度推导参阅 <a href="https://kellerjordan.github.io/posts/muon/" target="_blank">Keller Jordan 的 Muon 博客</a>、<a href="https://jeremybernste.in/writing/deriving-muon" target="_blank">Jeremy Bernstein 的推导</a> 与 <a href="https://www.youtube.com/watch?v=bO5nvE289ec" target="_blank">Jia-Bin Huang 的视频讲解</a>。 <a class="fn-back" href="#fnref-2">↩ 返回正文</a></li><li id="fn-3">梗图出处：<a href="https://x.com/sea_snell/status/1905163154596012238" target="_blank">sea_snell on X</a>。 <a class="fn-back" href="#fnref-3">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../architecture-design/"><span class="pager-dir">← 上一章 (Part 2)</span><span class="pager-title">架构设计 I：注意力与位置</span></a>
+        <a class="pager-card next" href="../data-curation/"><span class="pager-dir">下一章 (Part 4) →</span><span class="pager-title">预训练数据策展艺术</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一分词器tokenizer的系统工程与量化评测">一、分词器（Tokenizer）的系统工程与量化评测</a></li><li class="toc-h3"><a href="#11-词表规模-v-的三角权衡与硬件-128-对齐">1.1 词表规模 $V$ 的三角权衡与硬件 128 对齐</a></li><li class="toc-h3"><a href="#12-bpesentencepiece-覆盖度与跨语言压缩差距">1.2 BPE/SentencePiece 覆盖度与跨语言压缩差距</a></li><li class="toc-h3"><a href="#13-量化评测fertilitypcw-与数字切分归纳偏置">1.3 量化评测：Fertility、PCW 与数字切分归纳偏置</a></li><li class="toc-h2"><a href="#二embedding-绑定权重衰减与-smollm3-3b-架构定型">二、Embedding 绑定、权重衰减与 SmolLM3 3B 架构定型</a></li><li class="toc-h3"><a href="#21-tied-vs-untied-embeddings-的参数与梯度动力学">2.1 Tied vs. Untied Embeddings 的参数与梯度动力学</a></li><li class="toc-h3"><a href="#22-smollm3-3b-的增量消融链与端侧-dense-决策">2.2 SmolLM3 3B 的增量消融链与端侧 Dense 决策</a></li><li class="toc-h2"><a href="#三优化器深度剖析adamw-显存账本与-muon-二阶几何">三、优化器深度剖析：AdamW 显存账本与 Muon 二阶几何</a></li><li class="toc-h3"><a href="#31-混合精度训练的优化器显存账本">3.1 混合精度训练的优化器显存账本</a></li><li class="toc-h3"><a href="#32-adamw为何必须解耦权重衰减decoupled-weight-decay">3.2 AdamW：为何必须解耦权重衰减（Decoupled Weight Decay）？</a></li><li class="toc-h3"><a href="#33-muon矩阵极分解与-newton-schulz-二阶预处理">3.3 Muon：矩阵极分解与 Newton-Schulz 二阶预处理</a></li><li class="toc-h2"><a href="#四学习率调度wsd-vs-cosine与退火动力学">四、学习率调度（WSD vs. Cosine）与退火动力学</a></li><li class="toc-h3"><a href="#41-交互实验室wsd-三阶段-token-与步数预算计算器">4.1 交互实验室：WSD 三阶段 Token 与步数预算计算器</a></li><li class="toc-h3"><a href="#42-超越余弦衰减wsd-与-deepseek-多阶段调度">4.2 超越余弦衰减：WSD 与 DeepSeek 多阶段调度</a></li><li class="toc-h3"><a href="#43-wsd-退火动力学与消融实测">4.3 WSD 退火动力学与消融实测</a></li><li class="toc-h3"><a href="#44-峰值学习率扫描lr-sweep与稳定性边界">4.4 峰值学习率扫描（LR Sweep）与稳定性边界</a></li><li class="toc-h2"><a href="#五批大小batch-size梯度噪声尺度与临界批大小">五、批大小（Batch Size）、梯度噪声尺度与临界批大小</a></li><li class="toc-h3"><a href="#51-临界批大小-btextcrit-与梯度噪声尺度推导">5.1 临界批大小 $B_{\text{crit}}$ 与梯度噪声尺度推导</a></li><li class="toc-h3"><a href="#52-平方根学习率缩放律与在线分叉校验">5.2 平方根学习率缩放律与在线分叉校验</a></li><li class="toc-h3"><a href="#53-临界批大小的动态演化与-batch-size-warmup">5.3 临界批大小的动态演化与 Batch Size Warmup</a></li><li class="toc-h2"><a href="#六超参数缩放律与模型数据缩放律chinchilla-vs-over-training">六、超参数缩放律与模型/数据缩放律（Chinchilla vs. Over-training）</a></li><li class="toc-h3"><a href="#61-计算预算-c-approx-6nd-的精确矩阵乘拆解">6.1 计算预算 $C \approx 6ND$ 的精确矩阵乘拆解</a></li><li class="toc-h3"><a href="#62-deepseek-llm-超参数缩放律与宽阔甜点区">6.2 DeepSeek LLM 超参数缩放律与宽阔“甜点区”</a></li><li class="toc-h3"><a href="#63-smollm3-的优化器定型与工程纪律">6.3 SmolLM3 的优化器定型与工程纪律</a></li><li class="toc-h3"><a href="#64-kaplan-vs-chinchilla-数学推导与推理感知过训练over-training">6.4 Kaplan vs. Chinchilla 数学推导与推理感知过训练（Over-training）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

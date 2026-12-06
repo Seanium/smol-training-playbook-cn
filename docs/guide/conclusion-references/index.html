@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>总结、开源展望与完整参考文献 · 交互精学版 · Smol Training Playbook</title>
+  <meta name="description" content="SmolLM3 全链路实战复盘与原书全部引用文献索引" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Smol Training Playbook<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../conclusion-references/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">原版 Space ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/smol-training-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">战略与消融基线</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>总览与训练指南针</span></a>
+<a class="nav-link" href="../small-ablations/"><span class="nav-part">P1</span><span>从小规模消融出发</span></a>
+<div class="sidebar-group-title">模型架构与数据</div>
+<a class="nav-link" href="../architecture-design/"><span class="nav-part">P2</span><span>架构设计 I：注意力与位置</span></a>
+<a class="nav-link" href="../architecture-tok-opt/"><span class="nav-part">P3</span><span>架构设计 II：分词与优化器</span></a>
+<a class="nav-link" href="../data-curation/"><span class="nav-part">P4</span><span>预训练数据策展艺术</span></a>
+<div class="sidebar-group-title">预训练与后训练</div>
+<a class="nav-link" href="../training-marathon/"><span class="nav-part">P5</span><span>预训练马拉松与排障</span></a>
+<a class="nav-link" href="../post-training-sft/"><span class="nav-part">P6</span><span>后训练 I：评测与 SFT</span></a>
+<a class="nav-link" href="../post-training-rl/"><span class="nav-part">P7</span><span>后训练 II：偏好优化与 RL</span></a>
+<div class="sidebar-group-title">集群基础设施与总结</div>
+<a class="nav-link" href="../infra-gpu-networking/"><span class="nav-part">P8</span><span>基础设施 I：GPU 与网络</span></a>
+<a class="nav-link" href="../infra-resilience-throughput/"><span class="nav-part">P9</span><span>基础设施 II：存储与容错</span></a>
+<a class="nav-link active" href="../conclusion-references/"><span class="nav-part">P10</span><span>总结与参考文献</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 10 · 交互精学版</div>
+        <h1 class="chapter-title">总结、开源展望与完整参考文献</h1>
+        <p class="chapter-subtitle">SmolLM3 全链路实战复盘与原书全部引用文献索引</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">Hugging Face SmolLM 团队 ↗</a></span>
+          <span>·</span>
+          <a href="../../conclusion-references/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="全书核心收束现代-llm-训练的四条工程铁律">全书核心收束：现代 LLM 训练的四条工程铁律</h2>
+<p>回望整部《The Smol Training Playbook》，贯穿“训练指南针 → 小规模消融 → 架构与数据 → 11T 预训练马拉松 → 后训练对齐与推理 → 集群基础设施”全链路的，并不是某一个神奇的 Trick，而是一套可复现、可证伪的<strong>系统工程方法论</strong>：</p>
+<ol>
+<li><strong>实验验证一切（Validate Everything Through Experiments）</strong>：直觉与论文结论在跨越模型规模、数据分布或词表设定时经常失效（例如高学术密度的 arXiv 语料在配比不当的情况下反而拖累通用基准；QK-Norm 在长上下文下会削弱注意力锐度）。所有关键设计都必须经过可量化指标的实验闭环。</li>
+<li><strong>严格单变量控制（Change One Thing at a Time）</strong>：在 1B/45B-token 或 3B/100B-token 的消融沙箱中，必须锁定基线配置、随机种子与评测套件，逐项隔离改动，并在上线前执行联合交互验证（如验证 GQA + NoPE + Intra-document Masking 叠加后无负向耦合）。</li>
+<li><strong>预设规模化必然引入新故障（Expect Scale to Break Things in New Ways）</strong>：小规模跑通绝不等于大规模稳态。跨入 48 节点（384 张 H100）与 11T Token 量级后，Dataloader 步数配置失误、吞吐坍塌、TP/通讯边界 Bug、多节点 EFA 路由抖动、硬件静默故障与 Loss Spike 会以全新形态出现，必须依赖<strong>事前去风险（Derisking）+ 实时遥测监控 + 自动化容错恢复</strong>兜底。</li>
+<li><strong>由应用场景驱动决策（Let Your Use Case Drive Decisions）</strong>：不盲从每一篇顶会新论文。SmolLM3 锁定端侧部署、多语言与长上下文推理定位，从而顺理成章地收束到“3B Dense + GQA + NoPE + 双模式推理（<code>/think</code> 与 <code>/no_think</code>）”的帕累托最优工程解。</li>
+</ol>
+<div class="callout"><p><strong>预训练 vs. 后训练的工程同构性</strong></p>
+<p>全书反复印证了一个关键认知：后训练与预训练在工程纪律上高度同构。<strong>评测先行（Evals First）</strong>是启动任何训练的前置门控；<strong>数据配比平衡</strong>在 SFT/偏好优化阶段与在 11T 预训练阶段同等决定上限；而<strong>自动化基准 + 人工直觉测试（Vibe Testing）</strong>的组合，才能及时捕获诸如“Chat Template 细微偏差静默破坏指令遵循”或“GRPO 在 <code>/no_think</code> 模式下发生长思维链 Reward Hacking”这类纯指标盲区。</p>
+</div>
+<hr>
+<h2 id="smollm3-端到端全链路工程复盘总表">SmolLM3 端到端全链路工程复盘总表</h2>
+<p>下表将本书各章的实测数据与架构决策收束为一份<strong>SmolLM3（3B 多语言长上下文推理模型）全链路工程速查表</strong>，覆盖从消融沙箱到 384 卡 H100 集群运维的每一个关键环节：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">工程阶段</th>
+<th style="text-align:left">核心目标与设计选型</th>
+<th style="text-align:left">关键超参 / 硬件规格（全书实测）</th>
+<th style="text-align:left">关键工程经验与排障避坑</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1. 小规模消融（Ablations）</strong></td>
+<td style="text-align:left">低成本验证架构、数据配比与优化器收益，确保信号可外推至大规模</td>
+<td style="text-align:left">架构/组件消融：Llama 3.2 1B 基线，训练 <strong>45B tokens</strong>（略高于 1B 对应的 ~35B Chinchilla 最优点以确保信号稳定）；最终配方验证：完整 <strong>3B 模型 × 100B tokens</strong></td>
+<td style="text-align:left">小规模掉点的改动基本可直接排除；多个独立正收益改动上线前必须合流复测，防止负向交互</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2. 架构与分词（Architecture &amp; Tokenizer）</strong></td>
+<td style="text-align:left">面向端侧部署与 128k 长上下文的高效推理架构</td>
+<td style="text-align:left"><strong>3B Dense</strong>（Llama 风格）、<strong>GQA</strong>（大幅压缩推理 KV Cache）、<strong>RNoPE / NoPE</strong>（每 4 层移除一次位置编码）、<strong>Intra-document Masking</strong>（文档内注意力掩码）、Tied Embeddings、BF16 精度、初始化 $\sigma = 0.02$、多语分词器（支持 6 种主流欧洲语言，复用 Llama 3 词表）</td>
+<td style="text-align:left">NoPE 在短上下文上持平纯 RoPE，同时为长上下文外推奠定基础；放弃 QK-Norm 以避免长上下文性能退化；严格控制跨文档注意力泄漏</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3. 11T 预训练与长上下文（Pretraining Marathon）</strong></td>
+<td style="text-align:left">兼顾数学、代码、多语言与长上下文能力的三阶段课程与退火</td>
+<td style="text-align:left"><strong>AdamW</strong>，峰值 LR $2 \times 10^{-4}$，<strong>WSD</strong> 调度（2k steps warmup），全局 Batch Size <strong>~2.3M tokens</strong>；<strong>Stage 1</strong> 基础训练（8T, 4k：FineWeb-Edu/DCLM/FineWeb2/FineWeb2-HQ）→ <strong>Stage 2</strong> 高质量注入（2T, 4k：Stack-Edu/FineMath4+ 等）→ <strong>Stage 3</strong> LR 衰减与推理/问答强化（1.1T, 4k）；长上下文分阶段扩至 <strong>64k</strong>（每阶段 50B tokens 重启 LR），推理期借 <strong>YaRN</strong> 4× 外推至 <strong>128k</strong></td>
+<td style="text-align:left">384 卡起飞阶段遭遇 <code>train_steps</code> 放大触发的 Dataloader 瓶颈与吞吐坍塌，通过缩节点复现 + 切换 <code>TokenizedBytes</code> 定位修复；稳态目标吞吐保持在 <strong>13,500–14,000 tokens/s/GPU</strong>；从 64k Checkpoint 执行 YaRN 外推至 128k 显著优于从 32k 外推</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>4. 后训练流水线（Mid-Training → SFT → APO → GRPO）</strong></td>
+<td style="text-align:left">将基座转化为支持 <code>/think</code> 与 <code>/no_think</code> 双模式的强推理助手</td>
+<td style="text-align:left"><strong>评测先行</strong>：Tulu 3 评测框架 + Vibe Testing；<strong>Mid-Training</strong>：补齐推理底层能力（ChatML 模板、5 epochs、LR $2 \times 10^{-5}$）；<strong>SFT</strong>：双模式配对数据 + Sequence Packing 消除 Padding 算力浪费；<strong>离线偏好优化</strong>：选用 <strong>APO-zero</strong>（最优 LR $5 \times 10^{-6}$，覆盖 2k–340k 偏好对）；<strong>在线 RL</strong>：<strong>GRPO</strong>（策略滞后控制通常 $< 16$ steps）</td>
+<td style="text-align:left">Chat Template 细节错误会静默摧毁指令遵循；APO-zero 在 IFEval 上较 SFT 提升 <strong>15–20 个百分点</strong> 且域外泛化最优；GRPO 在 AIME 2025 上较离线 APO 表现<strong>近乎翻倍</strong>，但需防备 <code>/no_think</code> 模式下自发输出长 CoT 的 Reward Hacking</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>5. 集群算力、互联与存储（GPU / EFA / WekaFS / Ops）</strong></td>
+<td style="text-align:left">支撑 384 卡持续近 1 个月高利用率、可观测、可自愈运行</td>
+<td style="text-align:left"><strong>算力</strong>：48 节点 × 8 卡 = <strong>384× NVIDIA H100 80GB SXM5</strong>（AWS <code>p5.48xlarge</code>，单卡 BF16 理论 990 TFLOPs，GEMM 实测 714–758 TFLOPs 即 72–77%）；<strong>节点内</strong>：NVLink 4.0（理论双向 900 GB/s，实测双向 786 GB/s，NVLS SHARP 加速下 All-Reduce 达 <strong>480 GB/s</strong>）；<strong>节点间</strong>：每卡 4 × 100 Gbps EFA（单节点聚合 <strong>3,200 Gbps / 400 GB/s</strong>，GPUDirect RDMA over libfabric EFA）；<strong>存储</strong>：每卡 1 块本地 NVMe（支持 GPUDirect Storage）+ 共享并行存储 <code>/fsx</code>（393 TB <strong>WekaFS</strong>，沿用原 FSx 挂载路径）与 <code>/admin</code>（4.5 TB <strong>FSx Lustre</strong>）</td>
+<td style="text-align:left">按带宽层级映射并行策略（高通信量并行留在节点内 NVLink 域，跨节点走 EFA）；5+ 节点 EFA 点对点带宽因网络拓扑由 42–43 GB/s 降至 ~21 GB/s；保持 NCCL/EFA/CUDA 版本同步，配合 SLURM 监控与定期 Checkpoint 实现故障快速恢复</td>
+</tr>
+</tbody>
+</table></div>
+<details class="problem-details"><summary>工程自测：SmolLM3 全链路瓶颈与决策推演</summary><div class="details-body"><p><strong>思考题 1</strong>：为什么 SmolLM3 在预训练阶段将上下文训练至 64k、再在推理期借助 YaRN 4× 外推到 128k，而不是直接全程按 128k 训练或仅训练到 32k 后外推？</p>
+<p><strong>解析</strong>：</p>
+<ul>
+<li>注意力计算复杂度随序列长度呈 $O(L^2)$ 增长，直接全程 128k 训练会导致前 10T tokens 的有效吞吐断崖式下跌且极度浪费算力（大量早期网页文档本身远短于 4k）。</li>
+<li>阶段化扩展（4k → 逐步扩至 64k，每个阶段仅需 50B tokens 并重启 LR 调度）大幅压低了长上下文适应成本；而实测表明，从 <strong>64k</strong> 检查点做 YaRN 外推至 128k，在 RULER 等长上下文基准上的表现明显好于从 32k 检查点做 4× 外推，叠加每 4 层无位置编码的 <strong>NoPE</strong> 架构设计，在训练开销与长上下文精度间取得了最佳平衡。</li>
+</ul>
+<hr>
+<p><strong>思考题 2</strong>：在一台 AWS <code>p5.48xlarge</code>（8× H100）节点内，如果误设环境变量导致通信绕开 NVLink 而回退到 EFA 或 CPU/PCIe，带宽会恶化多少倍？这对并行策略映射有什么指导意义？</p>
+<p><strong>解析</strong>：</p>
+<ul>
+<li>节点内 <strong>NVLink 4.0</strong> 实测单向点对点约 365 GB/s（双向 786 GB/s，NVLS SHARP 加持下 All-Reduce 达 480 GB/s）；同节点内若改走 4× EFA（GPUDirect RDMA）实测仅约 38–50 GB/s（慢约 9×–18×）；若经由 CPU PCIe Gen4 x8 拷贝则跌至 ~14.2 GB/s。</li>
+<li>因此在多机训练中，通信最密集、延迟最敏感的 <strong>Tensor Parallelism（TP）</strong> 必须严格限制在单节点 NVLink 域内，而跨节点 EFA 链路应优先承载可与计算重叠（Overlap）的 <strong>Data Parallelism（DP / ZeRO）</strong> 或低频点对点通信的 <strong>Pipeline Parallelism（PP）</strong>。</li>
+</ul>
+<hr>
+<p><strong>思考题 3</strong>：为什么后训练阶段往往要按“Mid-Training → SFT → 离线偏好优化（APO-zero）→ 在线强化学习（GRPO）”递进，而不是跳过前面直接对基座模型做 GRPO？</p>
+<p><strong>解析</strong>：</p>
+<ul>
+<li><strong>Mid-Training</strong> 负责向尚未见过足够推理语料的基座模型低成本注入领域核心能力；<strong>SFT</strong> 建立稳定的对话格式、双模式控制接口（<code>/think</code> 与 <code>/no_think</code>）以及基础指令遵循分布；<strong>APO-zero</strong> 以可控的计算代价显著拉开正负样本边距（IFEval +15~20 pts）；<strong>GRPO</strong> 作为 On-Policy 在线优化，在数学/代码等可验证任务（如 AIME 2025）上可将推理能力推向新高，但对策略初始化、KL 约束和奖励防作弊极为敏感。跳过前置阶段不仅容易陷入探索低效与格式崩坏，也难以稳定维持双模式行为边界。</li>
+</ul>
+</div></details>
+<hr>
+<h2 id="开源生态进阶路线图whats-next">开源生态进阶路线图（What's Next?）</h2>
+<p>本指南搭建了现代 LLM 训练的完整工程底座，但从算法到算力栈仍在高速演进。原作者给出了三条最高杠杆的进阶路径，以下结合实战操作建议一并展开：</p>
+<ol>
+<li><strong>亲手跑通自己的消融实验</strong>：读十篇消融报告不如自己跑通一次端到端实验。选定一个 0.5B–1B 量级的小模型，固定评测集与 Trackio / 日志基线，亲自观察 LR、Batch Size、数据配比或注意力机制改动如何反映到 Loss 曲线与下游基准上。</li>
+<li><strong>精读主流训练框架源码</strong>：阅读 <a href="https://github.com/huggingface/nanotron/">Nanotron</a>、<a href="https://github.com/huggingface/trl">TRL</a> 等开源仓库的底层代码——论文通常略去的梯度累积归一化、Packing 时的 <code>cu_seqlens</code> 构造、分布式 Checkpoint 切片保存、异步 Rollout 调度与 KL 惩罚数值稳定性细节，全部藏在源码里。</li>
+<li><strong>持续追踪一线技术报告</strong>：顶尖模型的系统报告是观察行业范式转移的最佳窗口（例如从 Dense 到细粒度 MoE + MLA，从纯 AdamW 到 Muon，从离线 DPO/APO 到大规模可验证奖励 RL）。</li>
+</ol>
+<p>无论你身处冲击前沿的大型研究实验室，还是在精悍团队中交付特定垂直领域的生产模型，这套“假设 → 消融 → 监控 → 排障 → 复盘”的工程闭环都是你最可靠的底牌。现在就动手去训练吧——哪怕某天凌晨两点遭遇莫名其妙的 Loss Spike，也请记住：<strong>每一个伟大模型的背后，都藏着一连串硬核的排障故事。愿开源与开放科学之力常伴你左右！</strong></p>
+<h3 id="致谢">致谢</h3>
+<p>感谢 <a href="https://huggingface.co/guipenedo">Guilherme</a>、<a href="https://huggingface.co/hlarcher">Hugo</a> 和 <a href="https://huggingface.co/mariolr">Mario</a> 提供的宝贵审阅与反馈，同时感谢 <a href="https://huggingface.co/abidlabs">Abubakar</a> 在 Trackio 功能特性上给予的协助。</p>
+<hr>
+<h2 id="结构化参考文献索引">结构化参考文献索引</h2>
+<p>以下完整保留原书精选的全部 <strong>50 项</strong>核心论文、书籍、博客与开源框架，按系统层级分类并标注核心看点，方便你在遇到具体工程问题时按图索骥。</p>
+<h3 id="1-llm-架构architecture">1. LLM 架构（Architecture）</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方向</th>
+<th style="text-align:left">文献 / 报告</th>
+<th style="text-align:left">核心工程看点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>稠密模型（Dense）</strong></td>
+<td style="text-align:left"><a href="https://huggingface.co/papers/2407.21783">Llama 3</a>、<a href="https://huggingface.co/papers/2501.00656">OLMo 2</a>、<a href="https://huggingface.co/papers/2402.14905">MobileLLM</a></td>
+<td style="text-align:left">现代 Dense Transformer 黄金基线、开源全链路训练稳定性改造、十亿参数以下端侧深窄结构设计</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>混合专家（MoE）</strong></td>
+<td style="text-align:left"><a href="https://huggingface.co/papers/2405.04434">DeepSeek-V2</a>、<a href="https://huggingface.co/papers/2412.19437">DeepSeek-V3</a>、<a href="https://huggingface.co/papers/2507.17702">Scaling Laws of Efficient MoEs</a></td>
+<td style="text-align:left">MLA 低秩键值压缩、细粒度共享专家 + 无辅助损失负载均衡、FP8 混合精度训练与 MoE 效率缩放规律</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>混合架构（Hybrid）</strong></td>
+<td style="text-align:left"><a href="https://huggingface.co/papers/2501.08313">MiniMax-01</a>、<a href="https://huggingface.co/papers/2405.21060">Mamba2</a></td>
+<td style="text-align:left">线性注意力（Lightning Attention）与 GQA 混合扩展至 4M 上下文、状态空间对偶（SSD）硬件高效实现</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="2-优化器与训练参数optimizers-amp-training-parameters">2. 优化器与训练参数（Optimizers &amp; Training Parameters）</h3>
+<ul>
+<li><strong>新一代预训练优化器</strong>：<a href="https://huggingface.co/papers/2502.16982">Muon is Scalable for LLM Training</a>（验证矩阵正交化更新在大规模 LLM 预训练中的可扩展性）、<a href="https://huggingface.co/papers/2509.02046">Fantastic Pretraining Optimizers</a>（系统性对比主流预训练优化器的收敛效率与超参敏感度）</li>
+<li><strong>批大小与超参扩展</strong>：<a href="https://arxiv.org/abs/1812.06162">Large Batch Training</a>（临界批大小 Critical Batch Size 与梯度噪声尺度理论基础）、<a href="https://arxiv.org/abs/2401.02954">DeepSeek LLM</a>（Multi-step 调度与批大小/学习率随算力扩展的经验公式）</li>
+</ul>
+<h3 id="3-数据策展data-curation">3. 数据策展（Data Curation）</h3>
+<ul>
+<li><strong>网页语料（Web）</strong>：<a href="https://huggingface.co/papers/2406.17557">FineWeb &amp; FineWeb-Edu</a>（开源大规模去重清洗与教育质量分类器范式）、<a href="https://huggingface.co/papers/2506.20920">FineWeb2</a>（多语言高质网页管线）、<a href="https://huggingface.co/papers/2406.11794">DCLM</a>（以模型分类器驱动的数据过滤基准）</li>
+<li><strong>代码语料（Code）</strong>：<a href="https://huggingface.co/papers/2402.19173">The Stack v2</a>（超大规模开源代码语料库构建）、<a href="https://huggingface.co/papers/2408.10914">To Code or Not to Code</a>（量化代码数据对通用推理与非代码任务的增益）</li>
+<li><strong>数学语料（Math）</strong>：<a href="https://huggingface.co/papers/2402.03300">DeepSeekMath</a>（数学网页召回管线与 GRPO 起源）、<a href="https://huggingface.co/papers/2502.02737">FineMath</a>、<a href="https://huggingface.co/papers/2504.02807">MegaMath</a></li>
+<li><strong>数据配比（Data Mixtures）</strong>：<a href="https://huggingface.co/papers/2502.02737">SmolLM2</a>（多阶段退火与小模型高密度数据配比实战）、<a href="https://huggingface.co/papers/2406.03476">Does Your Data Spark Joy?</a></li>
+</ul>
+<h3 id="4-缩放律scaling-laws">4. 缩放律（Scaling Laws）</h3>
+<ul>
+<li><a href="https://huggingface.co/papers/2001.08361">Kaplan</a>：奠定神经语言模型幂律缩放分析框架。</li>
+<li><a href="https://huggingface.co/papers/2203.15556">Chinchilla</a>：确立算力最优（Compute-Optimal）参数量与 Token 量等比例扩展准则（$\sim 20\text{ tokens/param}$ 基准，现代小模型为摊薄推理成本常大幅过训至数千倍）。</li>
+<li><a href="https://huggingface.co/papers/2305.16264">Scaling Data-Constrained Language Models</a>：量化有限唯一 Token 条件下多 Epoch 重复训练的边际收益衰减规律。</li>
+</ul>
+<h3 id="5-后训练post-training">5. 后训练（Post-Training）</h3>
+<ul>
+<li><a href="https://huggingface.co/papers/2203.02155">InstructGPT</a>：OpenAI 将基座模型转化为实用助手的奠基之作，既是 ChatGPT 的前身，也是人类向卡尔达肖夫指数（Kardashev Scale）攀升进程中的关键一步。</li>
+<li><a href="https://huggingface.co/papers/2307.09288">Llama 2</a> 与 <a href="https://huggingface.co/papers/2407.21783">Llama 3</a>：Meta 发布的极其详尽的 Llama 系列训练技术报告（愿它们安息），包含大量关于人类偏好数据采集与模型评测的一手工程洞察。</li>
+<li>Secrets of RLHF in LLMs：<a href="https://huggingface.co/papers/2307.04964">Part I</a> 与 <a href="https://huggingface.co/papers/2401.06080">Part II</a>：深入剖析 RLHF 的底层工程细节，尤其聚焦于如何训练出强劲且抗刷分的奖励模型（Reward Model）。</li>
+<li><a href="https://huggingface.co/papers/2305.18290">Direct Preference Optimization</a>：2023 年的突破性论文，一度说服了整个社区放弃在 LLM 上做强化学习（RL）。</li>
+<li><a href="https://huggingface.co/papers/2501.12948">DeepSeek-R1</a>：2025 年的突破性论文，反过来又说服了整个社区重新开始在 LLM 上做强化学习（RL）。</li>
+<li><a href="https://huggingface.co/papers/2503.20783">Understanding R1-Zero-Like Training (Dr. GRPO)</a>：剖析 GRPO 算法固有长度/难度偏差（Baked-in Biases）及其无偏修正方案的核心必读文献。</li>
+<li><a href="https://huggingface.co/papers/2503.14476">DAPO</a>：字节跳动公开大量关键工程实现细节（Clip-Higher、Dynamic Sampling、Token-level Loss 等），为社区解锁稳定的类 R1-Zero 开源复现配方。</li>
+<li><a href="https://huggingface.co/papers/2510.13786">ScaleRL</a>：Meta 为推导强化学习缩放律展现的硬核投入——消耗超过 40 万 GPU 小时，确立了一套能在多个算力量级上稳定扩展的 RL 训练配方。</li>
+<li><a href="https://thinkingmachines.ai/blog/lora/">LoRA Without Regret</a>：一篇文笔极佳的技术博客，揭示了低秩 LoRA 结合强化学习竟能匹敌全参数微调（一个极其出人意料的实证结论）。</li>
+<li><a href="https://huggingface.co/papers/2504.00698">Command A</a>：Cohere 发布的极其详尽的技术报告，系统阐述了多种高效开展 LLM 后训练的工业级策略。</li>
+</ul>
+<h3 id="6-基础设施infrastructure">6. 基础设施（Infrastructure）</h3>
+<ul>
+<li><a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook">Ultra-Scale Playbook</a>：Hugging Face 团队出品的大规模 5D 并行（DP/TP/PP/CP/EP）与显存/通信定量计算圣经。</li>
+<li><a href="https://jax-ml.github.io/scaling-book/">Jax scaling book</a>：从 Roofline 模型、芯片互联拓扑到分布式 Sharding 数学推导的硬核系统教材。</li>
+<li><a href="https://modal.com/gpu-glossary/readme">Modal GPU Glossary</a>：精准查阅 GPU 微架构（SM、Warp、Tensor Core、SRAM/HBM、CUDA 编程模型）的速查词典。</li>
+</ul>
+<h3 id="7-训练框架training-frameworks">7. 训练框架（Training Frameworks）</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">框架</th>
+<th style="text-align:left">定位与典型适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><a href="https://github.com/NVIDIA/Megatron-LM">Megatron-LM</a></td>
+<td style="text-align:left">NVIDIA 官方旗舰 3D/MoE 并行框架，极致压榨 Hopper/Blackwell 硬件特性与 FP8 算子</td>
+</tr>
+<tr>
+<td style="text-align:left"><a href="https://github.com/deepspeedai/DeepSpeed">DeepSpeed</a></td>
+<td style="text-align:left">ZeRO-1/2/3 与 Offload 生态代表，适合显存受限与多阶段混合并行训练</td>
+</tr>
+<tr>
+<td style="text-align:left"><a href="https://github.com/pytorch/torchtitan">TorchTitan</a></td>
+<td style="text-align:left">PyTorch 原生分布式训练参考实现（FSDP2、TP、CP、DTensor、<code>torch.compile</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><a href="https://github.com/huggingface/nanotron/">Nanotron</a></td>
+<td style="text-align:left">Hugging Face 轻量清晰的大规模 3D 并行预训练框架，SmolLM3 预训练与消融主力工具</td>
+</tr>
+<tr>
+<td style="text-align:left"><a href="https://github.com/karpathy/nanochat">NanoChat</a></td>
+<td style="text-align:left">极简端到端 LLM 预训练/对话微调教学级实现，适合快速吃透全流程核心代码</td>
+</tr>
+<tr>
+<td style="text-align:left"><a href="https://github.com/huggingface/trl">TRL</a></td>
+<td style="text-align:left">Hugging Face 后训练全栈框架，原生支持 SFT、DPO、APO、GRPO 等对齐与 RL 算法</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="8-评测evaluation">8. 评测（Evaluation）</h3>
+<ul>
+<li><a href="https://github.com/huggingface/evaluation-guidebook">LLM Evaluation Guidebook</a>：涵盖评测设计、污染排查、统计显著性与工程实践的系统手册。</li>
+<li><a href="https://huggingface.co/papers/2406.08446">OLMES</a>：标准化开放语言模型评测协议，消除提示模板、Few-shot 与归一化差异带来的分数不可比问题。</li>
+<li><a href="https://huggingface.co/spaces/HuggingFaceFW/blogpost-fine-tasks">FineTasks</a>：面向早期预训练与小规模消融的高信噪比、低方差任务筛选实践。</li>
+<li><a href="https://huggingface.co/papers/2405.14782">Lessons from the Trenches</a>：一线大模型评测踩坑实录，揭示基准实现细节如何剧烈左右排行榜名次。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../infra-resilience-throughput/"><span class="pager-dir">← 上一章 (Part 9)</span><span class="pager-title">基础设施 II：存储与容错</span></a>
+        <div></div>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#全书核心收束现代-llm-训练的四条工程铁律">全书核心收束：现代 LLM 训练的四条工程铁律</a></li><li class="toc-h2"><a href="#smollm3-端到端全链路工程复盘总表">SmolLM3 端到端全链路工程复盘总表</a></li><li class="toc-h2"><a href="#开源生态进阶路线图whats-next">开源生态进阶路线图（What's Next?）</a></li><li class="toc-h3"><a href="#致谢">致谢</a></li><li class="toc-h2"><a href="#结构化参考文献索引">结构化参考文献索引</a></li><li class="toc-h3"><a href="#1-llm-架构architecture">1. LLM 架构（Architecture）</a></li><li class="toc-h3"><a href="#2-优化器与训练参数optimizers-amp-training-parameters">2. 优化器与训练参数（Optimizers &amp;amp; Training Parameters）</a></li><li class="toc-h3"><a href="#3-数据策展data-curation">3. 数据策展（Data Curation）</a></li><li class="toc-h3"><a href="#4-缩放律scaling-laws">4. 缩放律（Scaling Laws）</a></li><li class="toc-h3"><a href="#5-后训练post-training">5. 后训练（Post-Training）</a></li><li class="toc-h3"><a href="#6-基础设施infrastructure">6. 基础设施（Infrastructure）</a></li><li class="toc-h3"><a href="#7-训练框架training-frameworks">7. 训练框架（Training Frameworks）</a></li><li class="toc-h3"><a href="#8-评测evaluation">8. 评测（Evaluation）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

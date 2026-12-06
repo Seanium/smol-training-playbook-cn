@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>模型架构设计 I：Attention、GQA/MLA、RoPE/NoPE 与文档掩码 · 交互精学版 · Smol Training Playbook</title>
+  <meta name="description" content="SmolLM3 架构消融实测：注意力变体、位置编码与 Document Masking" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Smol Training Playbook<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../architecture-design/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">原版 Space ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/smol-training-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">战略与消融基线</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>总览与训练指南针</span></a>
+<a class="nav-link" href="../small-ablations/"><span class="nav-part">P1</span><span>从小规模消融出发</span></a>
+<div class="sidebar-group-title">模型架构与数据</div>
+<a class="nav-link active" href="../architecture-design/"><span class="nav-part">P2</span><span>架构设计 I：注意力与位置</span></a>
+<a class="nav-link" href="../architecture-tok-opt/"><span class="nav-part">P3</span><span>架构设计 II：分词与优化器</span></a>
+<a class="nav-link" href="../data-curation/"><span class="nav-part">P4</span><span>预训练数据策展艺术</span></a>
+<div class="sidebar-group-title">预训练与后训练</div>
+<a class="nav-link" href="../training-marathon/"><span class="nav-part">P5</span><span>预训练马拉松与排障</span></a>
+<a class="nav-link" href="../post-training-sft/"><span class="nav-part">P6</span><span>后训练 I：评测与 SFT</span></a>
+<a class="nav-link" href="../post-training-rl/"><span class="nav-part">P7</span><span>后训练 II：偏好优化与 RL</span></a>
+<div class="sidebar-group-title">集群基础设施与总结</div>
+<a class="nav-link" href="../infra-gpu-networking/"><span class="nav-part">P8</span><span>基础设施 I：GPU 与网络</span></a>
+<a class="nav-link" href="../infra-resilience-throughput/"><span class="nav-part">P9</span><span>基础设施 II：存储与容错</span></a>
+<a class="nav-link" href="../conclusion-references/"><span class="nav-part">P10</span><span>总结与参考文献</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 2 · 交互精学版</div>
+        <h1 class="chapter-title">模型架构设计 I：Attention、GQA/MLA、RoPE/NoPE 与文档掩码</h1>
+        <p class="chapter-subtitle">SmolLM3 架构消融实测：注意力变体、位置编码与 Document Masking</p>
+        <div class="chapter-meta">
+          <span>原著：<a href="https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook" target="_blank" rel="noopener">Hugging Face SmolLM 团队 ↗</a></span>
+          <span>·</span>
+          <a href="../../architecture-design/">切换至完整译文版 →</a>
+        </div>
+      </header>
+      <article class="prose"><div class="takeaway"><p><strong>🎯 本章学习目标（工程视角）</strong></p>
+<p>本精学版对应原书《Designing the Model Architecture》全章，结合 SmolLM3 的 1B/45B 消融实测数据，从 <strong>GPU 显存墙（HBM Bandwidth）</strong>、<strong>Roofline 算术强度</strong>、<strong>FlashAttention <code>varlen</code> 内核执行</strong>与<strong>数值梯度动力学</strong>四个系统维度，彻底拆解现代 LLM 的五大架构决策：</p>
+<ol>
+<li><strong>Attention 与 KV Cache 压缩</strong>：定量推导 MHA / MQA / GQA / MLA 的 KV Cache 占用与压缩比，理解投影吸收与 Partial RoPE 的硬耦合关系；</li>
+<li><strong>Document Masking 与长上下文效率</strong>：解析 Sequence Packing 下的跨文档噪声与 FlashAttention <code>cu_seqlens</code> 变长块对角计算；</li>
+<li><strong>Embedding Sharing 与小模型参数配比</strong>：量化词表参数占比，理解为何在 1B–3B 规模下优先保深度而非解绑词嵌入；</li>
+<li><strong>位置编码与长上下文外推力学</strong>：从复数旋转矩阵推导 RoPE 相对位移不变性、ABF/YaRN 波长外推，以及 RNoPE（3:1 RoPE/NoPE 交替）与 SWA/Chunked/DCA/Attention Sinks；</li>
+<li><strong>训练稳定性、MoE 稀疏扩展与 Hybrid 线性注意力</strong>：推导 LayerNorm Jacobian 与 Embedding Weight Decay 失稳机理、Z-loss 与 QK-norm 权衡、MoE 的 Efficiency Leverage / 负载均衡与门控线性注意力统一框架。</li>
+</ol>
+</div>
+<h2 id="架构设计总纲约束驱动与前沿技术版图">架构设计总纲：约束驱动与前沿技术版图</h2>
+<p>在大模型工程中，架构设计不是在真空里追求单点指标，而是<strong>部署约束 × 算力预算 × 工程周期</strong>联合求解的结果。SmolLM3 锚定了四个核心目标：端侧设备部署、多语言竞争实力、数学与代码能力、以及 128k 稳健长上下文。这直接锁定了 <strong>3B 稠密（Dense）架构</strong>：</p>
+<ul>
+<li><strong>排除 MoE</strong>：端侧手机/边缘设备受限于 DRAM 容量，MoE 必须将所有未激活专家权重常驻内存，无法满足端侧驻留要求；</li>
+<li><strong>排除 Hybrid（SSM + Attention）</strong>：研发周期仅约 3 个月，缺乏足够算力与时间去重新摸索混合架构的大规模训练与后训练配方；</li>
+<li><strong>吸取 SmolLM2 教训</strong>：SmolLM2（135M / 360M / 1.7B，8k 英文）在预训练尾声扩展长上下文时遇到明显阻力，因此 SmolLM3 从 Step 0 就内置 <strong>NoPE（RNoPE）+ Document Masking</strong>，提前扫除长上下文扩展障碍。</li>
+</ul>
+<p>下表汇总了当代八个高透明度前沿模型的预训练架构与训练超参版图，方便横向对照各家的工程取舍：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>模型</th>
+<th>架构</th>
+<th>总参数（激活）</th>
+<th>训练 Token</th>
+<th>注意力</th>
+<th>最终上下文</th>
+<th>位置编码</th>
+<th>精度</th>
+<th>Init Std</th>
+<th>优化器</th>
+<th>峰值 LR</th>
+<th>LR 调度</th>
+<th>Warmup</th>
+<th>Batch Size</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DeepSeek LLM 7B</td>
+<td>Dense</td>
+<td>7B</td>
+<td>2T</td>
+<td>GQA</td>
+<td>4k</td>
+<td>RoPE</td>
+<td>BF16</td>
+<td>0.006</td>
+<td>AdamW</td>
+<td>4.2×10⁻⁴</td>
+<td>Multi-step</td>
+<td>2k</td>
+<td>9.4M</td>
+</tr>
+<tr>
+<td>DeepSeek LLM 67B</td>
+<td>Dense</td>
+<td>67B</td>
+<td>2T</td>
+<td>GQA</td>
+<td>4k</td>
+<td>RoPE</td>
+<td>BF16</td>
+<td>0.006</td>
+<td>AdamW</td>
+<td>3.2×10⁻⁴</td>
+<td>Multi-step</td>
+<td>2k</td>
+<td>18.9M</td>
+</tr>
+<tr>
+<td>DeepSeek-V2</td>
+<td>MoE</td>
+<td>236B (21B)</td>
+<td>8.1T</td>
+<td>MLA</td>
+<td>128k</td>
+<td>Partial RoPE</td>
+<td>-</td>
+<td>0.006</td>
+<td>AdamW</td>
+<td>2.4×10⁻⁴</td>
+<td>Multi-step</td>
+<td>2k</td>
+<td>9.4M→37.7M</td>
+</tr>
+<tr>
+<td>DeepSeek-V3</td>
+<td>MoE</td>
+<td>671B (37B)</td>
+<td>14.8T</td>
+<td>MLA</td>
+<td>128k</td>
+<td>Partial RoPE</td>
+<td>FP8</td>
+<td>0.006</td>
+<td>AdamW</td>
+<td>2.2×10⁻⁴</td>
+<td>Multi-step+Cosine</td>
+<td>2k</td>
+<td>12.6M→62.9M</td>
+</tr>
+<tr>
+<td>MiniMax-01</td>
+<td>MoE+Hybrid</td>
+<td>456B (45.9B)</td>
+<td>11.4T</td>
+<td>Linear+GQA</td>
+<td>4M</td>
+<td>Partial RoPE</td>
+<td>-</td>
+<td>Xavier+DeepNorm</td>
+<td>AdamW</td>
+<td>2×10⁻⁴</td>
+<td>Multi-step</td>
+<td>500</td>
+<td>16M→128M</td>
+</tr>
+<tr>
+<td>Kimi K2</td>
+<td>MoE</td>
+<td>1T (32B)</td>
+<td>15.5T</td>
+<td>MLA</td>
+<td>128k</td>
+<td>Partial RoPE</td>
+<td>BF16</td>
+<td>~0.006</td>
+<td>MuonClip</td>
+<td>2×10⁻⁴</td>
+<td>WSD</td>
+<td>500</td>
+<td>67M</td>
+</tr>
+<tr>
+<td>OLMo 2 7B</td>
+<td>Dense</td>
+<td>7B</td>
+<td>5T</td>
+<td>MHA</td>
+<td>4k</td>
+<td>RoPE</td>
+<td>BF16</td>
+<td>0.02</td>
+<td>AdamW</td>
+<td>3×10⁻⁴</td>
+<td>Cosine</td>
+<td>2k</td>
+<td>4.2M</td>
+</tr>
+<tr>
+<td>SmolLM3</td>
+<td>Dense</td>
+<td>3B</td>
+<td>11T</td>
+<td>GQA</td>
+<td>128k</td>
+<td>NoPE (RNoPE)</td>
+<td>BF16</td>
+<td>0.02</td>
+<td>AdamW</td>
+<td>2×10⁻⁴</td>
+<td>WSD</td>
+<td>2k</td>
+<td>2.3M</td>
+</tr>
+</tbody>
+</table></div>
+<div class="announce"><p><strong>📍 本章受控消融实验基准（Ablation Harness）</strong></p>
+<p>本章所有架构消融均在同一受控基准上完成：<strong>1B 基线模型</strong>（Llama 3.2 1B 架构，16 层，32 Q 头 / 8 KV 头，Tied Embeddings），在 FineWeb-Edu + FineMath + Python-Edu 混合语料上训练 <strong>45B Token</strong>。每次仅改动单一架构变量，并同时追踪训练 Loss 与六项下游基准（HellaSwag、MMLU、ARC、PIQA、OpenBookQA、WinoGrande）。全套 Nanotron 配置开源于 <a href="https://huggingface.co/datasets/HuggingFaceTB/training-guide-nanotron-configs/tree/main">HuggingFaceTB/training-guide-nanotron-configs</a>。</p>
+</div>
+<hr>
+<h2 id="注意力机制深度解析kv-cache-显存公式gqa-与-mla-压缩比">注意力机制深度解析：KV Cache 显存公式、GQA 与 MLA 压缩比</h2>
+<p>在预训练阶段（大 Batch Prefill 形态），FFN 的大型矩阵乘法主导 FLOPs，GPU 处于 <strong>Compute-bound</strong> 区间；但在自回归推理的 <strong>Decode 阶段</strong>，每生成一个新 Token 都要从 HBM 完整读取所有历史 Token 的 Key/Value 缓存与模型权重，此时算术强度极低，系统彻底落入 <strong>Memory-bandwidth-bound（HBM 带宽受限）</strong> 区间。因此，压低 KV Cache 字节数不仅决定单卡能容纳的最大并发 Batch Size 与上下文长度，更直接成比例提升 Decode Token/s 吞吐。</p>
+<h3 id="kv-cache-显存通用公式与压缩比推导">KV Cache 显存通用公式与压缩比推导</h3>
+<p>设 batch size 为 $B$、序列长度为 $S$、层数为 $L$、Query 头数为 $n_q$、KV 头数为 $n_{kv}$（令 GQA 分组倍率 $r = n_q / n_{kv}$）、每头维度为 $d_h$、数据类型字节数为 $b$（BF16/FP16 取 $b=2$，FP8 取 $b=1$）。</p>
+<p><strong>1. 标准多头注意力（MHA，$n_{kv} = n_q$）</strong>：</p>
+<p>\[
+M_{\text{MHA}} = 2 \cdot b \cdot B \cdot S \cdot L \cdot n_q \cdot d_h
+\]</p>
+<p>代入 BF16（$b=2$）、$B=1$、$S=8192$ 检验原书示例：</p>
+<ul>
+<li><strong>Llama 3 8B（MHA 设定下 $L=32, n_q=32, d_h=128$）</strong>：$2 \times 2 \times 8192 \times 32 \times 32 \times 128 = 4{,}294{,}967{,}296\text{ B} = 4.0\text{ GiB}$；</li>
+<li><strong>Llama 3 70B（MHA 设定下 $L=80, n_q=64, d_h=128$）</strong>：$2 \times 2 \times 8192 \times 80 \times 64 \times 128 = 21{,}474{,}836{,}480\text{ B} = 20.0\text{ GiB}$。</li>
+</ul>
+<p>如果把上下文拉长到 $S=128\text{k}$（$16\times$），单条请求在 70B MHA 下仅 KV Cache 就会爆到 <strong>320 GiB</strong>，直接撑爆整台 4×80GB H100 节点！</p>
+<p><strong>2. 多查询注意力（MQA，$n_{kv} = 1$）与分组查询注意力（GQA，$n_{kv} = g$）</strong>：</p>
+<p>\[
+M_{\text{GQA}} = 2 \cdot b \cdot B \cdot S \cdot L \cdot g \cdot d_h, \qquad \text{压缩比 } \rho_{\text{GQA}} = \frac{M_{\text{MHA}}}{M_{\text{GQA}}} = \frac{n_q}{g} = r
+\]</p>
+<p>当 $g=1$ 即退化为 MQA，压缩比高达 $n_q\times$（如 64×），但单一 KV 头会削弱不同注意力头独立追踪异构语法/语义关系的能力。GQA 取 $g \in \{2, 4, 8\}$（如 Llama 3 8B 取 $g=8, r=4$），在 Decode HBM 搬运量下降 $r$ 倍的同时，基本无损维持多头表达容量。</p>
+<p><strong>3. 多头潜在注意力（MLA，DeepSeek-V2/V3）</strong>：</p>
+<p>MLA 跳出了“削减 KV 头数”的思路，改为对每层隐藏状态 $x_t \in \mathbb{R}^{d_{\text{model}}}$ 执行<strong>联合低秩下投影</strong>，仅缓存单个压缩潜向量 $c_t^{KV} \in \mathbb{R}^{d_c}$ 与一个解耦的共享 RoPE 键向量 $k_t^R \in \mathbb{R}^{d_r}$：</p>
+<p>\[
+M_{\text{MLA}} = b \cdot B \cdot S \cdot L \cdot (d_c + d_r)
+\]</p>
+<p>注意公式最前面<strong>没有系数 2</strong>——因为 $K$ 和 $V$ 均由同一份 $c_t^{KV}$ 通过各自的上投影矩阵 $W^{UK}, W^{UV}$ 还原。以 DeepSeek-V2/V3 参数为例（$n_q = 128, d_h = 128, d_c = 512 = 4 d_h, d_r = 64 = 0.5 d_h$）：</p>
+<p>\[
+\text{每 Token 每层缓存标量数} = d_c + d_r = 4.5 \, d_h = 576
+\]</p>
+<p>横向对比其等效压缩比：</p>
+<ul>
+<li><strong>相对 MHA（$2 \times 128 \times d_h = 256 \, d_h$）</strong>：压缩比高达 $\rho_{\text{MLA/MHA}} = \frac{256}{4.5} \approx \mathbf{56.9\times}$！</li>
+<li><strong>等效 GQA KV 头数</strong>：令 $2 \cdot g_{\text{eq}} \cdot d_h = 4.5 \, d_h \implies g_{\text{eq}} = \mathbf{2.25}$。即 MLA 仅用相当于 2.25 个 KV 头的显存，却在训练与推理表达上保留了全部 128 个完整注意力头的低秩重构能力，甚至在评测中超越标准 MHA。</li>
+</ul>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e05_attention-mechanisms.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>四种主流注意力机制（MHA、GQA、MQA、MLA）的 KV 投影与缓存结构交互图解</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>注意力机制</th>
+<th>每 Token KV Cache 元素数</th>
+<th>相对 MHA 压缩比（以 $n_q=32$ 计）</th>
+<th>Decode 算术强度增益</th>
+<th>工程生态与权衡</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MHA</td>
+<td>$2 \cdot n_q \cdot L \cdot d_h$</td>
+<td>$1\times$</td>
+<td>$1\times$</td>
+<td>显存墙最重，大上下文并发受限</td>
+</tr>
+<tr>
+<td>GQA（$g$ 组 KV）</td>
+<td>$2 \cdot g \cdot L \cdot d_h$</td>
+<td>$(n_q / g)\times$（如 $4\times$–$8\times$）</td>
+<td>$\approx r\times$</td>
+<td>工业界最稳健默认方案，FlashAttention/vLLM 原生满速</td>
+</tr>
+<tr>
+<td>MQA（$g=1$）</td>
+<td>$2 \cdot L \cdot d_h$</td>
+<td>$32\times$</td>
+<td>最高</td>
+<td>KV 容量不足导致质量和收敛明显受损</td>
+</tr>
+<tr>
+<td>MLA</td>
+<td>$(d_c + d_r) \cdot L = 4.5 \cdot L \cdot d_h$</td>
+<td>$(2 n_q / 4.5)\times$（$n_q=128$ 时 $56.9\times$）</td>
+<td>极高（矩阵吸收后）</td>
+<td>需搭配 Partial RoPE 及专用吸收核（如 FlashMLA）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="smollm3-注意力消融实测分析">SmolLM3 注意力消融实测分析</h3>
+<p>由于增减 KV 头会改变 $W_K, W_V$ 参数量（MHA 较 GQA 多出超 100M 参数），团队通过微调层数将所有对比组对齐在 <strong>1.20B–1.24B</strong> 等参区间（16 层基线为 32 Q 头 / 4 KV 头或 8 KV 头；GQA ratio=2 调为 15 层，MHA 调为 14 层）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>注意力配置</th>
+<th>Query 头数</th>
+<th>KV 头数</th>
+<th>层数</th>
+<th>参数量</th>
+<th>实验结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MQA</td>
+<td>32</td>
+<td>1</td>
+<td>16</td>
+<td>1.21B</td>
+<td>Loss 与下游分数显著落后</td>
+</tr>
+<tr>
+<td>GQA (ratio=16)</td>
+<td>32</td>
+<td>2</td>
+<td>16</td>
+<td>1.21B</td>
+<td>仍明显弱于 MHA</td>
+</tr>
+<tr>
+<td>GQA (ratio=8)</td>
+<td>32</td>
+<td>4</td>
+<td>16</td>
+<td>1.22B</td>
+<td>与 MHA 持平（1B 消融基线）</td>
+</tr>
+<tr>
+<td>GQA (ratio=4)</td>
+<td>32</td>
+<td>8</td>
+<td>16</td>
+<td>1.24B</td>
+<td>与 MHA 持平（SmolLM3-3B 最终采纳）</td>
+</tr>
+<tr>
+<td>GQA (ratio=2)</td>
+<td>32</td>
+<td>16</td>
+<td>15</td>
+<td>1.22B</td>
+<td>与 MHA 持平，但 KV Cache 偏大</td>
+</tr>
+<tr>
+<td>MHA</td>
+<td>32</td>
+<td>32</td>
+<td>14</td>
+<td>1.20B</td>
+<td>参数效率与推理显存均不如 GQA</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e06_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>注意力消融实验：MHA、MQA 与 GQA（ratio 2/4/8/16）的训练 Loss 曲线对比</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e07_d3-six-line-charts.html" style="width:100%;height:560px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>注意力消融实验：MHA、MQA 与不同 GQA 配置在六项下游评测基准上的曲线</figcaption></figure>
+<p><strong>工程决策</strong>：GQA ratio=4（每 4 个 Query 共享 1 个 KV 头）位于质量-显存的帕累托最优前沿；同时在 Tensor Parallelism（TP）切分时，只要 <code>n_kv_heads &gt;= TP_size</code>，每张卡都能分到整数个独立 KV 头而无需重复复制 KV 权重，因此 SmolLM3 最终敲定 4 组 GQA。</p>
+<details class="problem-details"><summary>自测推导：计算 SmolLM3 风格 3B 模型在 128k 上下文下的 KV Cache 显存</summary><div class="details-body"><p>设某 3B 模型采用 $L=36$ 层、$n_q=16$、$d_h=128$、BF16（$b=2$），序列长度 $S=131{,}072$（128k），Batch Size $B=1$：</p>
+<ol>
+<li>若采用 <strong>MHA</strong>（$n_{kv}=16$）：
+\[M_{\text{MHA}} = 2 \times 2 \times 131072 \times 36 \times 16 \times 128 \approx 38.65 \text{ GiB}\]
+——单条请求的 KV Cache 竟然是 3B 模型 BF16 权重（6 GiB）的 <strong>6.4 倍</strong>！</li>
+<li>若采用 <strong>GQA ratio=4</strong>（$n_{kv}=4$）：
+\[M_{\text{GQA}} = 38.65 / 4 \approx \mathbf{9.66 \text{ GiB}}\]
+显存占用立降 75%，Decode 阶段 HBM 读取量同步缩减为 1/4。</li>
+</ol>
+</div></details>
+<hr>
+<h2 id="文档内掩码document-masking与-flashattention-varlen-机制">文档内掩码（Document Masking）与 FlashAttention <code>varlen</code> 机制</h2>
+<h3 id="序列打包packing的跨文档污染问题">序列打包（Packing）的跨文档污染问题</h3>
+<p>预训练语料呈现强烈的短尾分布：FineWeb-Edu、DCLM、FineMath、Python-Edu 以及 Common Crawl/GitHub 中，<strong>超过 80%–90% 的文档短于 2k Token</strong>（仅有 FinePDFs 等 PDF 语料平均长度约为网页的 2 倍）。</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e08_token-distribution.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>主流预训练数据集（FineWeb-Edu、DCLM、FineMath、Python-Edu）的文档长度分布统计</figcaption></figure>
+<p>为避免 Padding 浪费算力，Dataloader 将多篇随机文档用 <code>&lt;EOS&gt;</code> 拼接成定长序列（如 4k 或 64k）：</p>
+<pre><code class="hljs language-markdown">Sequence 1: [Doc 1 (400 tok) <span class="language-xml"><span class="hljs-tag">&lt;<span class="hljs-name">EOS</span>&gt;</span></span>] + [Doc 2 (300 tok) <span class="language-xml"><span class="hljs-tag">&lt;<span class="hljs-name">EOS</span>&gt;</span></span>] + [Doc 3 (1000 tok) <span class="language-xml"><span class="hljs-tag">&lt;<span class="hljs-name">EOS</span>&gt;</span></span>] + [Doc 4 前半段]
+</code></pre>
+<p>如果使用标准下三角因果掩码，Doc 4 的注意力计算不仅白白把大量 $O(S^2)$ 算力浪费在前面 3 篇毫不相干的文档上，还把无关语义噪声混进了 Softmax 分布。<strong>文档内掩码（Intra-Document Masking）</strong>将注意力矩阵限制为沿主对角线排布的<strong>块对角下三角矩阵（Block-Diagonal Causal Mask）</strong>，彻底切断跨 <code>&lt;EOS&gt;</code> 的注意力连接：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e09_doc-masking.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>标准因果掩码 vs 文档内块对角掩码的注意力可见区域交互对比</figcaption></figure>
+<h3 id="flashattention-varlen-内核执行细节与-flops-节省定量分析">FlashAttention <code>varlen</code> 内核执行细节与 FLOPs 节省定量分析</h3>
+<p>在系统工程层面，<strong>绝对不要</strong>通过构造一个 $S \times S$ 的显式布尔 Mask 矩阵来实施文档内掩码——那样不仅要承受 $O(S^2)$ 的显存分配（$S=64\text{k}$ 时单头单样本 Mask 矩阵就会占数 GB），而且 GPU 依然会对被 Mask 掉的零元素执行矩阵乘！</p>
+<p>现代训练框架（如 Nanotron 启用 <code>_use_doc_masking: true</code> 后）调用的是 <strong>FlashAttention-2/3 的变长核函数 <code>flash_attn_varlen_func</code></strong>：</p>
+<ol>
+<li><strong>构造累积长度偏移数组 <code>cu_seqlens</code></strong>：在 CPU/DataLoader 扫描批次中所有 <code>&lt;EOS&gt;</code> 位置，得到单调递增的 1D 整型索引数组 <code>cu_seqlens = [0, L_1, L_1+L_2, ..., S]</code>，以及单篇文档最大长度 <code>max_seqlen</code>；</li>
+<li><strong>Thread Block 边界提前剪枝（Block-Level Skipping）</strong>：FlashAttention 将 $Q, K, V$ 切块加载进 SM 的片上 SRAM 执行在线 Softmax Tiling。在 <code>varlen</code> 模式下，每个 CUDA Thread Block 在循环遍历 KV 块前，根据 <code>cu_seqlens</code> 精确限定只扫描<strong>当前所属文档内部且满足因果序的 KV 块</strong>，对跨文档区域<strong>零加载、零计算</strong>！</li>
+<li><strong>RoPE 位置索引重置</strong>：搭配 <code>position_ids</code> 在每个 <code>&lt;EOS&gt;</code> 后从 <code>0</code> 重新计数，保证每篇文档都从位置 0 开始旋转编码，避免短文档无故暴露在大位置索引下。</li>
+</ol>
+<p><strong>FLOPs 节省定量推导</strong>：设序列总长 $S$ 被均分为 $m$ 篇长度为 $L = S/m$ 的文档。标准因果注意力有效计算元素数为 $S^2 / 2$，而文档内块对角注意力有效元素数为：</p>
+<p>\[
+m \cdot \frac{L^2}{2} = m \cdot \frac{(S/m)^2}{2} = \frac{1}{m} \cdot \frac{S^2}{2}
+\]</p>
+<p>注意力计算量直接缩减为原来的 <strong>$1/m$</strong>！当我们在长上下文阶段把序列拉长到 $S=64\text{k}$，若其中仍混有大量平均长度 2k 的短文档（$m \approx 32$），<code>flash_attn_varlen_func</code> 能将这部分序列的 Attention FLOPs 削减超过 <strong>95%</strong>，带来立竿见影的 MFU 与吞吐飞跃！</p>
+<h3 id="skyladder-理论视角与-1b-消融实测">SkyLadder 理论视角与 1B 消融实测</h3>
+<p>除了 Zhao et al. (2024) 的“去噪”视角和 Llama 3 / ProLong 的长上下文收益外，SkyLadder 论文给出了另一重要发现：预训练早期模型天然偏好较短的有效上下文窗口，而 Intra-Document Masking 将有效上下文长度分布拉向更短区间，即使在没有位置编码的设定下也能降低验证困惑度：</p>
+<figure class="book-figure"><img src="../../assets/images/image_27c1384e-bcac-807c-807b-fac08be1d884.png" alt="SkyLadder 论文实证：（a）较短训练上下文获得更低验证困惑度；（b）IntraDoc 优于 Random 与 BM25 聚类打包；（c）无位置编码时同样成立；（d）IntraDoc 有效缩短了实际注意力跨度分布。" loading="lazy" /><figcaption>SkyLadder 论文实证：（a）较短训练上下文获得更低验证困惑度；（b）IntraDoc 优于 Random 与 BM25 聚类打包；（c）无位置编码时同样成立；（d）IntraDoc 有效缩短了实际注意力跨度分布。</figcaption></figure>
+<p>在 Nanotron 中的开启配置仅需一行：</p>
+<pre><code class="hljs language-diff">model_config:
+  _attn_implementation: flash_attention_2
+  _fused_rms_norm: true
+  _fused_rotary_emb: true
+<span class="hljs-deletion">- _use_doc_masking: false</span>
+<span class="hljs-addition">+ _use_doc_masking: true</span>
+</code></pre>
+<p>45B 消融结果显示，在 2k/4k 短上下文阶段，开启文档掩码与标准因果掩码的 Loss 与六项下游基准曲线高度重合（PIQA 略有提升），证明其<strong>对短上下文零副作用，却为后续 64k/128k 扩展带来巨大训练加速与质量红利</strong>，因此 SmolLM3 全程默认开启。</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e10_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>文档内掩码消融：开启 vs 关闭 Document Masking 的训练 Loss 曲线</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e11_d3-six-line-charts.html" style="width:100%;height:560px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>文档内掩码消融：开启 vs 关闭 Document Masking 的六项下游基准曲线</figcaption></figure>
+<hr>
+<h2 id="词嵌入共享embedding-sharing小模型的参数性价比杠杆">词嵌入共享（Embedding Sharing）：小模型的参数性价比杠杆</h2>
+<p>大语言模型的输入词表查表矩阵 $W_{\text{in}} \in \mathbb{R}^{V \times d}$ 与输出语言模型头（LM Head）$W_{\text{out}} \in \mathbb{R}^{d \times V}$ 若独立存储，合计占据 $2 V d$ 个参数。设非嵌入主体参数为 $N_{\text{body}}$，则嵌入层占比为：</p>
+<p>\[
+\eta_{\text{emb}} = \frac{k \cdot V \cdot d}{N_{\text{body}} + k \cdot V \cdot d}, \quad k = \begin{cases} 1 & \text{Tied（共享）} \\ 2 & \text{Untied（独立）} \end{cases}
+\]</p>
+<p>对于现代化大词表（例如多语言模型 $V \approx 128\text{k}$）与小模型隐藏维度（$d = 2048$）：</p>
+<ul>
+<li>单份词嵌入矩阵即占 $128{,}000 \times 2048 \approx \mathbf{262\text{M}}$ 参数；</li>
+<li>若不共享，两份矩阵合计 <strong>524M</strong>——在 1.5B 模型中吞掉超过 <strong>35%</strong> 的总参数预算！</li>
+<li>而在 Llama 3.2 8B 中双份嵌入仅占 13%，到 Llama 3.1 70B 中更是跌至 3%，因此大模型通常不共享，而小模型几乎必选共享。</li>
+</ul>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e12_embedding-calculator.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>交互计算器：调节词表大小、隐藏维度与层数，实时测算 Tied Embeddings 节省的参数占比</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e13_parameter-comparison.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>不同参数规模模型（1B / 8B / 70B）中词嵌入层与 Transformer 主体参数占比对比</figcaption></figure>
+<h3 id="等参-vs-同层消融实验12b-tied-vs-12b-untied-12l-vs-146b-untied-16l">等参 vs 同层消融实验（1.2B Tied vs 1.2B Untied 12L vs 1.46B Untied 16L）</h3>
+<p>借鉴 MobileLLM（125M 规模共享省参 11.8% 且精度几乎无损），团队设计了精巧的三组对照：</p>
+<ul>
+<li><strong>1.2B Tied（16 层，基线）</strong></li>
+<li><strong>1.2B Untied（12 层，等参对照）</strong>：为解绑词嵌入牺牲 4 层 Transformer 深度</li>
+<li><strong>1.46B Untied（16 层，同层上限对照）</strong>：保留 16 层同时多花 260M 参数解绑嵌入</li>
+</ul>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e14_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>词嵌入共享消融：1.2B Tied (16L)、1.2B Untied (12L) 与 1.46B Untied (16L) 训练 Loss 对比</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e15_d3-six-line-charts.html" style="width:100%;height:560px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>词嵌入共享消融：三种配置在六项下游评测基准上的曲线对比</figcaption></figure>
+<div class="takeaway"><p><strong>📌 核心工程结论</strong></p>
+<ol>
+<li><strong>1.2B Tied（16L）几乎完全追平 1.46B Untied（16L）</strong>——省下 18% 总参数（及对应显存与算力），仅 WinoGrande 略有波动；</li>
+<li><strong>1.2B Untied（12L）全面落后</strong>——说明在固定参数预算下，<strong>Transformer 计算深度（层数）的边际回报远高于解绑输入/输出词嵌入矩阵</strong>。因此 SmolLM3-3B 坚定启用 <code>tie_word_embeddings: true</code>。</li>
+</ol>
+</div>
+<hr>
+<h2 id="位置编码与长上下文外推力学ropeabfyarnrnope-与范围掩码">位置编码与长上下文外推力学：RoPE、ABF/YaRN、RNoPE 与范围掩码</h2>
+<p>自注意力本身是置换等变的（Permutation-Equivariant），必须通过位置编码打破对称性。从无法外推的绝对位置编码、到通过线性负偏置惩罚距离的 ALiBi，现代 LLM 全面收敛至 <strong>RoPE（旋转位置编码）</strong> 及其长上下文演进家族。</p>
+<h3 id="rope-旋转矩阵与相对位移不变性严格推导">RoPE 旋转矩阵与相对位移不变性严格推导</h3>
+<p>对于任意维度 $d_h$（偶数）的 Query 或 Key 向量 $\mathbf{x} \in \mathbb{R}^{d_h}$，RoPE 将其划分为 $d_h/2$ 个二维子空间，第 $k \in \{0, 1, \dots, d_h/2 - 1\}$ 对分量 $(x_{2k}, x_{2k+1})$ 赋予角频率（逆频率）：</p>
+<p>\[
+\theta_k = \text{base}^{-2k / d_h} = \text{base}^{-k / (d_h/2)}
+\]</p>
+<p>在位置 $m$ 处，对第 $k$ 个二维子空间施加旋转角 $m\theta_k$ 的正交旋转矩阵 $\mathbf{R}_k(m)$：</p>
+<p>\[
+\mathbf{R}_k(m) = \begin{pmatrix} \cos(m\theta_k) & -\sin(m\theta_k) \\ \sin(m\theta_k) & \cos(m\theta_k) \end{pmatrix}
+\]</p>
+<p>整体旋转矩阵 $\mathbf{R}_{\Theta, m} = \text{diag}\big(\mathbf{R}_0(m), \mathbf{R}_1(m), \dots, \mathbf{R}_{d_h/2 - 1}(m)\big)$ 是分块对角正交矩阵，满足正交群的核心代数恒等式：</p>
+<p>\[
+\mathbf{R}_{\Theta, m}^\top \, \mathbf{R}_{\Theta, n} = \mathbf{R}_{\Theta, n - m}
+\]</p>
+<p>因此，位置 $m$ 的 Query 与位置 $n$ 的 Key 在施加 RoPE 后的内积严格化简为：</p>
+<p>\[
+\big(\mathbf{R}_{\Theta, m} \mathbf{q}_m\big)^\top \big(\mathbf{R}_{\Theta, n} \mathbf{k}_n\big) = \mathbf{q}_m^\top \mathbf{R}_{\Theta, m}^\top \mathbf{R}_{\Theta, n} \mathbf{k}_n = \mathbf{q}_m^\top \mathbf{R}_{\Theta, n - m} \mathbf{k}_n
+\]</p>
+<p>若用复数表示每对维度（$q_m^{(k)} = q_{m,2k} + \mathrm{i}\,q_{m,2k+1}$），则旋转等价于乘以单位复数 $e^{\mathrm{i} m \theta_k}$，内积即为实部求和 $\sum_{k=0}^{d_h/2 - 1} \text{Re}\!\big(q_m^{(k)} \overline{k_n^{(k)}} e^{\mathrm{i}(m-n)\theta_k}\big)$。<strong>可见注意力打分严格只依赖相对位移 $(m-n)$</strong>，同时旋转矩阵正交性保证 $\|\mathbf{R}_{\Theta, m}\mathbf{x}\|_2 = \|\mathbf{x}\|_2$，不会扭曲向量模长。</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e16_rope-demo.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>交互可视化：直观探索不同位置索引与频率基数下 RoPE 的二维平面旋转角度</figcaption></figure>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> math, torch
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">apply_rope_simplified</span>(<span class="hljs-params">x, pos, dim=<span class="hljs-number">64</span>, base=<span class="hljs-number">10000</span></span>):
+    rotated = []
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, dim, <span class="hljs-number">2</span>):
+        k = i // <span class="hljs-number">2</span>
+        inv_freq = <span class="hljs-number">1.0</span> / (base ** (k / (dim // <span class="hljs-number">2</span>)))
+        theta = pos * inv_freq
+        cos_t = torch.cos(torch.tensor(theta, dtype=x.dtype, device=x.device))
+        sin_t = torch.sin(torch.tensor(theta, dtype=x.dtype, device=x.device))
+        x1, x2 = x[i], x[i + <span class="hljs-number">1</span>]
+        rotated.extend([x1 * cos_t - x2 * sin_t, x1 * sin_t + x2 * cos_t])
+    <span class="hljs-keyword">return</span> torch.stack(rotated)
+</code></pre>
+<h3 id="长上下文外推瓶颈与-abf-yarn-波长缩放原理">长上下文外推瓶颈与 ABF / YaRN 波长缩放原理</h3>
+<p>每对维度 $k$ 对应的旋转周期（波长）为：</p>
+<p>\[
+\lambda_k = \frac{2\pi}{\theta_k} = 2\pi \cdot \text{base}^{2k / d_h}
+\]</p>
+<ul>
+<li><strong>高频维度（小 $k$）</strong>：$\lambda_k \ll L_{\text{train}}$，在训练窗口内早已完整旋转过很多圈，负责编码<strong>局部精细相对距离</strong>；</li>
+<li><strong>低频维度（大 $k$）</strong>：$\lambda_k \gtrsim L_{\text{train}}$，在训练期间只转过不到一圈，负责编码<strong>全局/长距趋势</strong>。</li>
+</ul>
+<p>当推理序列长度 $L_{\text{test}} \gg L_{\text{train}}$ 时，低频维度的旋转角首次踏入训练未见过的相位区间（OOD），导致远距离注意力分数剧烈衰减或振荡。两种主流调频外推方法对比如下：</p>
+<ol>
+<li><strong>RoPE ABF（Adjusted Base Frequency）</strong>：直接大幅提高 <code>base</code>（例如 Qwen3 扩展 4k→32k 时将 <code>base</code> 从 $10^4$ 提至 $10^6$），拉长所有维度的波长，压低旋转角增速。实现最简，通常配合几百亿 Token 的继续预训练效果极佳。</li>
+<li><strong>YaRN（Yet another RoPE extensioN）</strong>：依据各维度的旋转圈数 $r(k) = L_{\text{train}} / \lambda_k$ 执行 <strong>NTK-by-parts 分段缩放</strong>：
+<ul>
+<li>高频维度（$r(k) > \beta$）：<strong>不做插值</strong>，保住局部位置分辨率；</li>
+<li>低频维度（$r(k) < \alpha$）：<strong>完全按缩放倍率 $s = L_{\text{test}} / L_{\text{train}}$ 线性插值</strong>，拉回训练相位分布内；</li>
+<li>中频过渡带：按线性斜坡平滑过渡；</li>
+<li>同时对注意力 logits 乘以温度修正系数 $t^{-1} \approx (0.1 \ln s + 1)^2$（等价于缩放 Q/K 模长 $\sqrt{1/t}$），补偿外推导致的注意力熵漂移。Qwen3 在 ABF 达到 32k 后再叠加 YaRN 实现 4× 外推直达 131k。</li>
+</ul>
+</li>
+</ol>
+<h3 id="rnoperope-nope-交替与-partial-rope-mla-矩阵吸收证明">RNoPE（RoPE + NoPE 交替）与 Partial RoPE-MLA 矩阵吸收证明</h3>
+<p>面对 RULER、HELMET 等超越简单“大海捞针（NIAH）”的高难长上下文检索任务，单纯调频 RoPE 仍会衰减。研究发现：</p>
+<ul>
+<li><strong>纯 NoPE</strong>：移除所有显式位置编码，仅凭因果掩码隐式建立位置感，长度外推极强，但短上下文知识与推理表现偏弱；</li>
+<li><strong>RNoPE（文中简称 NoPE）</strong>：每 4 层中设 3 层 RoPE（提供局部近因归纳偏置）+ 1 层 NoPE（提供无距离衰减的全局长距直连检索通道），被 Llama 4、Command A 与 SmolLM3 共同采纳。</li>
+</ul>
+<p>SmolLM3 团队在 1B/45B 上对比了 <strong>Pure RoPE</strong>、<strong>NoPE（每 4 层去除 1 层 RoPE）</strong>以及 <strong>NoPE + Document Masking</strong>：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e17_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>位置编码消融：Pure RoPE、NoPE（3:1 交替）与 NoPE + Document Masking 训练 Loss 对比</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e18_d3-six-line-charts.html" style="width:100%;height:560px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>位置编码消融：三组配置在六项短上下文下游基准上的得分曲线</figcaption></figure>
+<p>结果显示三者短上下文表现完全持平——意味着 SmolLM3 <strong>零成本白嫖了 NoPE 的长上下文检索潜力</strong>。</p>
+<div class="algorithm"><p><strong>🔧 矩阵代数推导：为何 MLA 必须强制采用 Partial RoPE（而非全维 RoPE）？</strong></p>
+<p>在 MLA 中，历史 Token $i$ 仅缓存低维潜向量 $c_i = x_i W_c \in \mathbb{R}^{d_c}$，第 $h$ 个头的 Query 为 $q_t^{(h)} = x_t W_q^{(h)}$，解压 Key 为 $k_i^{(h)} = c_i E^{(h)}$。</p>
+<ul>
+<li><strong>无 RoPE（可静态吸收）</strong>：利用矩阵乘法结合律，把 $W_q^{(h)}$ 与 $(E^{(h)})^\top$ 离线融合为固定矩阵 $U^{(h)} = W_q^{(h)} (E^{(h)})^\top$：
+\[s_{t,i}^{(h)} = \frac{1}{\sqrt{d_k}} (x_t W_q^{(h)}) (c_i E^{(h)})^\top = \frac{1}{\sqrt{d_k}} \big(x_t U^{(h)}\big) c_i^\top\]
+推理时无需在显存里物化各头的完整 Key $k_i^{(h)}$，直接拿投影后的 $\tilde{q}_t^{(h)} \in \mathbb{R}^{d_c}$ 扫读压缩缓存 $c_i$ 即可！</li>
+<li><strong>全维 RoPE（结合律失效）</strong>：若对完整维度施加 RoPE，两个投影矩阵间被插入了依赖相对距离 $(t-i)$ 的旋转矩阵 $R_{t-i}$：
+\[s_{t,i}^{(h)} = \frac{1}{\sqrt{d_k}} (x_t W_q^{(h)}) \underbrace{R_{t-i}}_{\text{随 } t-i \text{ 动态变化}} (c_i E^{(h)})^\top\]
+$W_q^{(h)}$ 与 $E^{(h)}$ 被 $R_{t-i}$ 隔断无法离线合并，被迫在推理时重新解压全部 KV 头，MLA 的显存与带宽红利瞬间归零！</li>
+<li><strong>Partial RoPE（解耦破局）</strong>：将头维度拆分为 $d_k = d_{\text{nope}} + d_{\text{rope}}$。主体维度 $d_{\text{nope}}$ 不施旋转、完整执行矩阵吸收；仅在极小独立分支 $d_{\text{rope}} = 0.5 d_h$ 上施加 RoPE 并额外缓存一小段共享的 $k_i^R$。这就是 DeepSeek-V2/V3 与 Kimi K2 均采用 <strong>MLA + Partial RoPE</strong> 的根本数学原因。</li>
+</ul>
+</div>
+<h3 id="限制注意力范围的工程模式与-attention-sinks">限制注意力范围的工程模式与 Attention Sinks</h3>
+<p>除调频和混合位置编码外，另一互补思路是<strong>约束注意力可见范围</strong>，使所有相对位置始终落在训练窗口内，同时降低计算与 KV Cache 占用：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e19_position-masking.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>五种长上下文注意力范围与位置掩码策略交互对比（训练窗口 8 → 推理长度 16）</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>注意力模式</th>
+<th>KV Cache 上限</th>
+<th>跨窗口信息流</th>
+<th>代表模型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Chunked Attention</strong></td>
+<td>切分固定块，块内可见、块边界清零</td>
+<td>限单块大小（如 8k）</td>
+<td>无（依赖交替 NoPE 层跨块）</td>
+<td>Llama 4（3/4 RoPE 层）</td>
+</tr>
+<tr>
+<td><strong>Sliding Window (SWA)</strong></td>
+<td>每 Token 仅看最近 $N$ 个 Token</td>
+<td>固定环形缓冲 $O(N)$</td>
+<td>靠多层堆叠线性扩大感受野</td>
+<td>Mistral 7B、Gemma 3（交替全注意）</td>
+</tr>
+<tr>
+<td><strong>Dual Chunk Attention (DCA)</strong></td>
+<td>块内正常 + 块间固定相对上限 + 相邻局部窗口</td>
+<td>全量（推理免训练外推）</td>
+<td>完整跨块连续过渡</td>
+<td>Qwen2.5（免训外推 1M）</td>
+</tr>
+<tr>
+<td><strong>Attention Sinks</strong></td>
+<td>滑动窗口 + 常驻最开头 $k$ 个汇聚 Token（或可学习头偏置 logits）</td>
+<td>$O(N + k)$</td>
+<td>稳定 Softmax 归一化锚点</td>
+<td>StreamingLLM、gpt-oss</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="训练稳定性工程z-lossembedding-权重衰减与-qk-norm">训练稳定性工程：Z-loss、Embedding 权重衰减与 QK-norm</h2>
+<p>大规模预训练中的 Loss Spike 往往源于激活/logits 数值漂移或梯度范数骤增。本章结合 1B 消融实测，剖析三项最常用的架构级稳定器：</p>
+<h3 id="1-z-loss约束输出-softmax-配分函数">1. Z-loss：约束输出 Softmax 配分函数</h3>
+<p>在交叉熵损失上叠加 $\mathcal{L}_{\text{z-loss}} = \lambda \cdot \log^2 Z$（其中 $Z = \sum_{v=1}^{V} e^{z_v}$）。由于交叉熵对 logits 整体平移不变（$z_v \leftarrow z_v + c$ 交叉熵不变），在 BF16 混合精度下 logits 容易向极大值漂移引发指数溢出。对 $z_v$ 求导可得：</p>
+<p>\[
+\frac{\partial \mathcal{L}_{\text{z-loss}}}{\partial z_v} = 2\lambda \cdot \log(Z) \cdot p_v
+\]</p>
+<p>该梯度以柔和的二次势阱将 $\log Z$ 拉回 0 附近。1B 消融表明 Z-loss 对模型质量完全无损；SmolLM3 最终未开启仅是因为开训前尚未优化掉框架中 Z-loss 的额外算子开销。</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e20_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>Z-loss 消融实验：开启与关闭 Z-loss 的训练 Loss 曲线对比</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e21_d3-six-line-charts.html" style="width:100%;height:560px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>Z-loss 消融实验：开启与关闭 Z-loss 的六项下游评测基准曲线</figcaption></figure>
+<h3 id="2-移除-embedding-权重衰减layernorm-jacobian-1x-放大机理">2. 移除 Embedding 权重衰减：LayerNorm Jacobian $1/\|x\|$ 放大机理</h3>
+<p>OLMo 2 与 Takase et al. (2025) 揭示了一条极其隐蔽的失稳通路：</p>
+<ul>
+<li>对于 RMSNorm / LayerNorm 算子 $y = \frac{x}{\|x\|_2 / \sqrt{d}} \odot \gamma$，其输出对输入 $x$ 的 Jacobian 矩阵范数与输入向量的 $L_2$ 范数成反比：</li>
+</ul>
+<p>\[
+\left\|\frac{\partial \text{RMSNorm}(x)}{\partial x}\right\| \propto \frac{1}{\|x\|_2}
+\]</p>
+<ul>
+<li>在长周期训练中，低频词的词嵌入行向量鲜少收到任务梯度，却在每一步都被全局 Weight Decay 持续收缩，导致 $\|x_{\text{emb}}\|_2$ 不断变小；</li>
+<li>一旦这些词被采样命中，反向传播穿过第一层 Norm 时梯度会被 $1/\|x_{\text{emb}}\|_2$ 剧烈放大，成为引爆底层梯度激增与 Loss Spike 的导火索！</li>
+</ul>
+<p><strong>工程解药</strong>：在优化器参数分组中，将 <code>word_embeddings</code> 排除在 <code>weight_decay</code> 之外。团队验证了单独移除词嵌入权重衰减，以及 <strong>无词嵌入权重衰减 + NoPE + Document Masking 全家桶组合</strong>，结果与基线 Loss/评测完全吻合，安全进入 SmolLM3 正式配方：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e22_d3-line-chart.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>稳定性与组合消融：基线、无 Embedding Weight Decay 及全套改动组合的训练 Loss 对比</figcaption></figure>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e23_d3-six-line-charts.html" style="width:100%;height:560px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>稳定性与组合消融：三组配置在六项下游评测基准上的曲线对比</figcaption></figure>
+<h3 id="3-qk-norm-与其他架构细节权衡">3. QK-norm 与其他架构细节权衡</h3>
+<ul>
+<li><strong>QK-norm 陷阱</strong>：在点积前对 $Q, K$ 施加 RMSNorm 虽能封顶注意力 logits 防止千亿模型炸梯，但 RNoPE 论文指出它会抹除向量模长信息，压缩注意力分布的尖锐度，从而<strong>稀释长上下文检索中对“目标针（needle）”的注意力质量</strong>。鉴于 SmolLM3 仅 3B 且长上下文是核心目标，故放弃 QK-norm。</li>
+<li><strong>初始化与激活函数</strong>：主流使用截断正态初始化（$\sigma = 0.02$ 或 $0.006$）或宽度无关缩放的 <strong>μP</strong>（如 Command A）；FFN 激活函数几乎全面统一为 <strong>SwiGLU</strong>（极少数如 Gemma 2 用 GeGLU，Nemotron 用 $\text{ReLU}^2$）。</li>
+<li><strong>深度 vs 宽度（Depth vs Width）</strong>：等参条件下，“深而窄”（Petty et al., 2024；MobileLLM）在语言建模和组合泛化上占优（直到深度饱和）；而“宽而浅”拥有更高的 GEMM 矩阵维度与单步 SM 并行度，Decode 延迟更低。端侧小模型需根据 NPU/GPU 并行特征精细权衡。</li>
+</ul>
+<hr>
+<h2 id="moe-稀疏架构系统工程效率杠杆粒度共享专家与负载均衡">MoE 稀疏架构系统工程：效率杠杆、粒度、共享专家与负载均衡</h2>
+<p>混合专家（MoE）的核心架构诉求是<strong>解耦模型容量（总参数 $N_{\text{total}}$）与单 Token 计算开销（激活参数 $N_{\text{active}}$）</strong>，让模型在同等 FLOPs 预算下取得远超稠密模型的验证 Loss（如下方 Ling 1.5 缩放律与架构图所示）：</p>
+<figure class="book-figure"><img src="../../assets/images/image_2931384e-bcac-80c4-ab02-f22c53e6fdee.png" alt="Ling 1.5 论文中 MoE 与稠密模型的缩放律对比：同等计算预算下 MoE 拥有显著更优的 Loss 边界。" loading="lazy" /><figcaption>Ling 1.5 论文中 MoE 与稠密模型的缩放律对比：同等计算预算下 MoE 拥有显著更优的 Loss 边界。</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/image_2931384e-bcac-8062-bc11-d1ee3706d996.png" alt="稠密 Transformer 与 MoE Transformer 结构对比（Sebastian Raschka 绘）：单 MLP 替换为多专家 MLP + 可学习路由器。" loading="lazy" /><figcaption>稠密 Transformer 与 MoE Transformer 结构对比（Sebastian Raschka 绘）：单 MLP 替换为多专家 MLP + 可学习路由器。</figcaption></figure>
+<h3 id="效率杠杆efficiency-leverage-el与稀疏度扩展规律">效率杠杆（Efficiency Leverage, EL）与稀疏度扩展规律</h3>
+<p>蚂蚁集团 MoE 缩放律论文定义了核心评估指标 <strong>Efficiency Leverage（EL）</strong>：在达到相同验证 Loss 时，稠密模型所需训练 FLOPs 与 MoE 模型所需 FLOPs 之比（$\text{EL} = C_{\text{dense}} / C_{\text{MoE}}$）。</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e24_efficiency-leverage.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>效率杠杆（Efficiency Leverage, EL）交互可视化：定量理解 MoE 相对稠密训练的算力倍增效应</figcaption></figure>
+<p>定义互为倒数的<strong>激活比</strong>与<strong>稀疏度</strong>：</p>
+<p>\[
+\text{Activation Ratio} = \frac{K_{\text{active}}}{E_{\text{total}}}, \qquad \text{Sparsity} = \frac{E_{\text{total}}}{K_{\text{active}}}
+\]</p>
+<p>Kimi K2 与蚂蚁集团的两组大规模实证揭示了三条硬规律：</p>
+<ol>
+<li><strong>固定激活参数时，提升稀疏度稳定降低 Loss</strong>（因知识容量增大而单步 FLOPs 不变）；</li>
+<li><strong>超高稀疏度区存在边际收益递减</strong>；</li>
+<li><strong>总训练算力越大，高稀疏度 MoE 的 EL 优势扩张得越明显</strong>（大规模训练必须喂够 Token 才能让所有稀疏专家充分收敛）。</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/images/Capture_decran_2025-10-20_a_13_25_47_2921384e-bcac-8087-83e5-fa7a40c1f342.png" alt="Kimi K2 稀疏度扩展曲线：提升稀疏度持续降低验证 Loss，但高稀疏区间边际收益逐步收敛。" loading="lazy" /><figcaption>Kimi K2 稀疏度扩展曲线：提升稀疏度持续降低验证 Loss，但高稀疏区间边际收益逐步收敛。</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/Capture_decran_2025-10-20_a_13_26_08_2921384e-bcac-80b5-ac36-fb73d6374208.png" alt="蚂蚁集团 MoE 缩放律曲线：随总计算量提升，更高稀疏度的 MoE 展现出更强劲的效率杠杆（EL）爬升斜率。" loading="lazy" /><figcaption>蚂蚁集团 MoE 缩放律曲线：随总计算量提升，更高稀疏度的 MoE 展现出更强劲的效率杠杆（EL）爬升斜率。</figcaption></figure>
+<p>观察行业演进，稀疏度正从早期 Mixtral-8×7B / Grok 的 <strong>4.0</strong>，一路攀升至 DeepSeek-V3 的 <strong>28.6</strong>、Kimi K2 的 <strong>42.8</strong> 与 Qwen3-Next 的 <strong>46.6</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>代表模型</th>
+<th>总专家数（含共享）</th>
+<th>激活专家数（含共享）</th>
+<th>稀疏度</th>
+<th>$d_{\text{model}}$</th>
+<th>$d_{\text{expert}}$</th>
+<th>粒度 $G = 2d_{\text{model}}/d_{\text{expert}}$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mixtral-8×7B</td>
+<td>8</td>
+<td>2</td>
+<td>4.0</td>
+<td>4,096</td>
+<td>14,336</td>
+<td>0.571</td>
+</tr>
+<tr>
+<td>Grok-2</td>
+<td>8</td>
+<td>2</td>
+<td>4.0</td>
+<td>8,192</td>
+<td>16,384</td>
+<td>1.0</td>
+</tr>
+<tr>
+<td>gpt-oss-20b / 120b</td>
+<td>32 / 128</td>
+<td>4 / 4</td>
+<td>8.0 / 32.0</td>
+<td>2,880</td>
+<td>2,880</td>
+<td>2.0</td>
+</tr>
+<tr>
+<td>StepFun Step-3</td>
+<td>48+1=49</td>
+<td>3+1=4</td>
+<td>12.25</td>
+<td>7,168</td>
+<td>5,120</td>
+<td>2.8</td>
+</tr>
+<tr>
+<td>OLMoE-1B-7B</td>
+<td>64</td>
+<td>8</td>
+<td>8.0</td>
+<td>2,048</td>
+<td>1,024</td>
+<td>4.0</td>
+</tr>
+<tr>
+<td>Qwen3-30B-A3B / 235B</td>
+<td>128</td>
+<td>8</td>
+<td>16.0</td>
+<td>2,048 / 4,096</td>
+<td>768 / 1,536</td>
+<td>5.3</td>
+</tr>
+<tr>
+<td>GLM-4.5-Air / GLM-4.5</td>
+<td>129 / 161</td>
+<td>9 / 9</td>
+<td>14.3 / 17.8</td>
+<td>4,096 / 5,120</td>
+<td>1,408 / 1,536</td>
+<td>5.8 / 6.6</td>
+</tr>
+<tr>
+<td>DeepSeek-V2</td>
+<td>160+2=162</td>
+<td>6+2=8</td>
+<td>20.25</td>
+<td>5,120</td>
+<td>1,536</td>
+<td>6.6</td>
+</tr>
+<tr>
+<td>DeepSeek-V3</td>
+<td>256+1=257</td>
+<td>8+1=9</td>
+<td>28.6</td>
+<td>7,168</td>
+<td>2,048</td>
+<td>7.0</td>
+</tr>
+<tr>
+<td>Kimi K2</td>
+<td>384+1=385</td>
+<td>8+1=9</td>
+<td>42.8</td>
+<td>7,168</td>
+<td>2,048</td>
+<td>7.0</td>
+</tr>
+<tr>
+<td>Qwen3-Next-80B-A3B</td>
+<td>512+1=513</td>
+<td>10+1=11</td>
+<td>46.6</td>
+<td>2,048</td>
+<td>512</td>
+<td>8.0</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="专家粒度granularity与共享专家shared-experts">专家粒度（Granularity）与共享专家（Shared Experts）</h3>
+<p>细粒度切分（增大 $G = \frac{\alpha d_{\text{model}}}{d_{\text{expert}}}$，此处取 $\alpha=2$）令每个 Token 能够组合更灵活的微型子网络；但从系统硬件看，专家切得过细会降低每个 Grouped-GEMM 的矩阵维度、增大 Expert Parallelism（EP）的 <strong>All-to-All 通信碎片化开销</strong>。蚂蚁集团实验表明：$G > 2$ 带来正向 EL 收益，但过高处趋于平缓，并非唯一主导项；同时配备 <strong>1 个共享专家</strong>即可吸收高频公共特征、释放路由专家的专业化空间（如 DeepSeek-V3、Kimi K2、Qwen3-Next 的统一实践）：</p>
+<figure class="book-figure"><img src="../../assets/images/75ae60ff-50be-48e1-aad2-a8fc56120d3d_2921384e-bcac-80c2-984b-d81404e4bb7c.png" alt="蚂蚁集团实验：专家粒度 G 对 MoE 效率杠杆（EL）的影响曲线。" loading="lazy" /><figcaption>蚂蚁集团实验：专家粒度 G 对 MoE 效率杠杆（EL）的影响曲线。</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/Capture_decran_2025-10-21_a_11_11_38_2931384e-bcac-8008-ad8d-d5ab0c539d3a.png" alt="蚂蚁集团实验：共享专家数量对效率杠杆（EL）的影响，通常 1 个共享专家性价比最高。" loading="lazy" /><figcaption>蚂蚁集团实验：共享专家数量对效率杠杆（EL）的影响，通常 1 个共享专家性价比最高。</figcaption></figure>
+<h3 id="负载均衡动力学辅助损失-vs-无损偏置-vs-全局批次统计">负载均衡动力学：辅助损失 vs 无损偏置 vs 全局批次统计</h3>
+<p>在 Expert Parallelism（EP）分布式集群中，若路由发生坍缩（所有 Token 拥堵在少数专家所在 GPU 上），不仅产生严重的 <strong>Straggler 木桶效应</strong>令其余 GPU 空转等待，还会令大量专家权重失活。</p>
+<ol>
+<li><strong>传统辅助损失</strong>：$\mathcal{L}_{\text{Bal}} = \alpha \sum_{i=1}^{N_r} f_i P_i$。由于 $f_i$（实际分配比例）离散不可微，借助可微的路由平均概率 $P_i$ 将均衡梯度回传给门控网络。理想均衡时 $f_i = P_i = 1/N_r$，最小值 $\alpha / N_r$。痛点在于 $\alpha$ 的梯度与主交叉熵梯度直接博弈。</li>
+<li><strong>DeepSeek-V3 无辅助损失均衡（Auxiliary-Loss-Free）</strong>：在 Top-$k$ 路由选路阶段给每个专家加上独立动态偏置 $b_i$（不参与最终加权融合，仅影响选路）；每步按专家过载/欠载符号以步长 $\gamma$ 增减 $b_i$，实现“零主 Loss 梯度干扰”的动态负载均衡。</li>
+<li><strong>魔鬼细节——全局批次 vs 微批次统计</strong>：Qwen 团队（Qiu et al., 2025）证明，若在 Token 多样性不足的局部 Micro-batch 内强行做负载均衡，会逼迫本应聚集在同一专业专家上的同领域文本被强行拆散，显著破坏<strong>专家专业化程度</strong>并拉高 Loss。工程上务必改为<strong>跨设备 Global-batch 聚合统计 $f_i, P_i$</strong>：</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/images/Capture_decran_2025-10-21_a_15_34_27_2931384e-bcac-8066-834b-c485ae8d1fa5.png" alt="Qwen 团队对比：Global-batch 聚合统计相比 Micro-batch 局部统计显著提升了专家领域专业化程度与整体模型性能。" loading="lazy" /><figcaption>Qwen 团队对比：Global-batch 聚合统计相比 Micro-batch 局部统计显著提升了专家领域专业化程度与整体模型性能。</figcaption></figure>
+<p>此外，MoE 前沿仍包含零计算专家（LongCat-Flash）、正交损失均衡（ERNIE 4.5）、负载均衡系数调度、MoE 专属学习率/μP 适配以及前置稠密层数量等高阶工程议题。</p>
+<hr>
+<h2 id="混合架构与门控线性注意力hybrid-amp-linear-attention">混合架构与门控线性注意力（Hybrid &amp; Linear Attention）</h2>
+<p>纯 Transformer 的二次方注意力复杂度 $O(T^2 d)$ 与线性膨胀的 KV Cache，推动了 <strong>SSM（Mamba / Mamba-2）+ Attention</strong> 与 <strong>Linear Attention + Softmax Attention</strong> 等混合架构的兴起（如 Falcon H1、Nemotron-H、MiniMax-01、Qwen3-Next）。</p>
+<h3 id="矩阵结合律重排从-ot2-d-降维至-ot-d2">矩阵结合律重排：从 $O(T^2 d)$ 降维至 $O(T d^2)$</h3>
+<p>去掉标准注意力中的 Softmax 归一化后，推理第 $t$ 步的输出可借助矩阵结合律重写为<strong>固定尺寸循环状态（Recurrent State）</strong>：</p>
+<p>\[
+\mathbf{o}_t = \sum_{j=1}^{t} (\mathbf{q}_t^\top \mathbf{k}_j)\mathbf{v}_j = \underbrace{\Big(\sum_{j=1}^{t} \mathbf{v}_j \mathbf{k}_j^\top\Big)}_{\mathbf{S}_t \in \mathbb{R}^{d \times d}} \mathbf{q}_t
+\]</p>
+<p>递推更新与输出仅需两次 $O(d^2)$ 运算：</p>
+<p>\[
+\mathbf{S}_t = \mathbf{S}_{t-1} + \mathbf{v}_t \mathbf{k}_t^\top, \qquad \mathbf{o}_t = \mathbf{S}_t \mathbf{q}_t
+\]</p>
+<p>在训练并行形态下，即等价于一次结合律转换：</p>
+<p>\[
+\underset{n \times n}{(Q K^\top)} V \;=\; Q \underset{d \times d}{(K^\top V)}
+\]</p>
+<p><strong>系统维度对比</strong>：</p>
+<ul>
+<li><strong>Softmax 注意力</strong>：每步 Decode 需读取不断增长的 $O(T d)$ KV Cache，总生成计算 $O(T^2 d)$；</li>
+<li><strong>线性注意力</strong>：每步 Decode 仅维护常数大小 $O(d^2)$ 的状态矩阵 $\mathbf{S}_t$（与序列长度 $T$ 无关！），总生成计算 $O(T d^2)$。当上下文长度 $T \gg d$（例如 $T=10^6, d=128$）时，理论上具有数量级吞吐优势。</li>
+</ul>
+<h3 id="lightning-attention-与-minimax-m2-生产复盘">Lightning Attention 与 MiniMax-M2 生产复盘</h3>
+<p>由于去掉 Softmax 会导致数值幅值失控，<strong>NormAttention</strong> 引入 $\text{RMSNorm}(Q(K^\top V))$ 稳幅；<strong>Lightning Attention</strong> 进一步引入 SiLU 激活、静态衰减因子 $\lambda$ 与输出门控 $G = \sigma(G)$：</p>
+<p>\[
+Q=\text{SiLU}(Q),\; K=\text{SiLU}(K),\; V=\text{SiLU}(V), \qquad KV_t = \lambda KV_{t-1} + k_t^\top v_t, \qquad Y = G \odot \text{RMSNorm}(O)
+\]</p>
+<p>MiniMax-01 的混合架构在通用基准上追平全 Softmax，且在 NIAH 长上下文检索上表现突出：</p>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e25_benchmark-performance.html" style="width:100%;height:450px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>Lightning Attention 混合架构与纯 Softmax 注意力模型在多项评测基准上的对比</figcaption></figure>
+<div class="announce"><p><strong>⚠️ 大规模生产落地警示（MiniMax-M2 复盘）</strong></p>
+<p>MiniMax-M2 最终回归了全 Softmax 架构，其预训练负责人复盘了三大生产卡点：</p>
+<ol>
+<li><strong>小规模消融的“规模陷阱”</strong>：Lightning Attention 在 MMLU/BBH/MATH 等旧基准的小模型实验表现良好，但放大后在<strong>复杂多跳推理任务</strong>上暴露出明显容量短板（固定尺寸状态 $\mathbf{S}_t$ 的信息压缩上限所致）；</li>
+<li><strong>RL 后训练数值精度脆弱</strong>：线性循环状态在长轨迹强化学习阶段对低精度数值误差极为敏感；</li>
+<li><strong>生态与耦合复杂度</strong>：新架构对优化器、数据分布及算子基础设施高度敏感，试错算力代价高昂。</li>
+</ol>
+</div>
+<h3 id="门控线性注意力统一框架mathbfst-mathbfgt-odot-mathbfst-1-mathbfvt-mathbfkttop">门控线性注意力统一框架：$\mathbf{S}_t = \mathbf{G}_t \odot \mathbf{S}_{t-1} + \mathbf{v}_t \mathbf{k}_t^\top$</h3>
+<p>为了克服无衰减状态矩阵容易“内存写满溢出”的缺陷，现代线性注意力与 SSM 全面引入了<strong>数据依赖的遗忘门控 $\mathbf{G}_t$</strong>，下表统一了九大代表架构的门控参数化形式（Yang et al., 2024）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>模型</th>
+<th>门控矩阵 $\mathbf{G}_t$ 参数化形式</th>
+<th>可学习参数规模</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mamba</td>
+<td>$\mathbf{G}_t = \exp\!\big(-(\mathbf{1}^\top \boldsymbol{\alpha}_t) \odot \exp(\mathbf{A})\big),\; \boldsymbol{\alpha}_t = \text{softplus}(\mathbf{x}_t \mathbf{W}_{\alpha_1} \mathbf{W}_{\alpha_2})$</td>
+<td>$\mathbf{A} \in \mathbb{R}^{d_k \times d_v},\; \mathbf{W}_{\alpha_1} \in \mathbb{R}^{d \times \frac{d}{16}},\; \mathbf{W}_{\alpha_2} \in \mathbb{R}^{\frac{d}{16} \times d_v}$</td>
+</tr>
+<tr>
+<td>Mamba-2</td>
+<td>$\mathbf{G}_t = \gamma_t \mathbf{1}^\top \mathbf{1},\; \gamma_t = \exp\!\big(-\text{softplus}(\mathbf{x}_t \mathbf{W}_\gamma)\exp(a)\big)$</td>
+<td>$\mathbf{W}_\gamma \in \mathbb{R}^{d \times 1},\; a \in \mathbb{R}$</td>
+</tr>
+<tr>
+<td>mLSTM</td>
+<td>$\mathbf{G}_t = \gamma_t \mathbf{1}^\top \mathbf{1},\; \gamma_t = \sigma(\mathbf{x}_t \mathbf{W}_\gamma)$</td>
+<td>$\mathbf{W}_\gamma \in \mathbb{R}^{d \times 1}$</td>
+</tr>
+<tr>
+<td>Gated Retention</td>
+<td>$\mathbf{G}_t = \gamma_t \mathbf{1}^\top \mathbf{1},\; \gamma_t = \sigma(\mathbf{x}_t \mathbf{W}_\gamma)^{\frac{1}{\tau}}$</td>
+<td>$\mathbf{W}_\gamma \in \mathbb{R}^{d \times 1}$</td>
+</tr>
+<tr>
+<td>DFW</td>
+<td>$\mathbf{G}_t = \boldsymbol{\alpha}_t^\top \boldsymbol{\beta}_t,\; \boldsymbol{\alpha}_t = \sigma(\mathbf{x}_t \mathbf{W}_\alpha),\; \boldsymbol{\beta}_t = \sigma(\mathbf{x}_t \mathbf{W}_\beta)$</td>
+<td>$\mathbf{W}_\alpha \in \mathbb{R}^{d \times d_k},\; \mathbf{W}_\beta \in \mathbb{R}^{d \times d_v}$</td>
+</tr>
+<tr>
+<td>GateLoop</td>
+<td>$\mathbf{G}_t = \boldsymbol{\alpha}_t^\top \mathbf{1},\; \boldsymbol{\alpha}_t = \sigma(\mathbf{x}_t \mathbf{W}_{\alpha_1})\exp(\mathbf{x}_t \mathbf{W}_{\alpha_2}\mathrm{i})$</td>
+<td>$\mathbf{W}_{\alpha_1}, \mathbf{W}_{\alpha_2} \in \mathbb{R}^{d \times d_k}$</td>
+</tr>
+<tr>
+<td>HGRN-2</td>
+<td>$\mathbf{G}_t = \boldsymbol{\alpha}_t^\top \mathbf{1},\; \boldsymbol{\alpha}_t = \gamma + (1-\gamma)\sigma(\mathbf{x}_t \mathbf{W}_\alpha)$</td>
+<td>$\mathbf{W}_\alpha \in \mathbb{R}^{d \times d_k},\; \gamma \in (0,1)^{d_k}$</td>
+</tr>
+<tr>
+<td>RWKV-6</td>
+<td>$\mathbf{G}_t = \boldsymbol{\alpha}_t^\top \mathbf{1},\; \boldsymbol{\alpha}_t = \exp\!\big(-\exp(\mathbf{x}_t \mathbf{W}_\alpha)\big)$</td>
+<td>$\mathbf{W}_\alpha \in \mathbb{R}^{d \times d_k}$</td>
+</tr>
+<tr>
+<td>GLA</td>
+<td>$\mathbf{G}_t = \boldsymbol{\alpha}_t^\top \mathbf{1},\; \boldsymbol{\alpha}_t = \sigma(\mathbf{x}_t \mathbf{W}_{\alpha_1} \mathbf{W}_{\alpha_2})^{\frac{1}{\tau}}$</td>
+<td>$\mathbf{W}_{\alpha_1} \in \mathbb{R}^{d \times 16},\; \mathbf{W}_{\alpha_2} \in \mathbb{R}^{16 \times d_k}$</td>
+</tr>
+</tbody>
+</table></div>
+<p>同时，<strong>Delta Rule 升级路线</strong>（Qwen3-Next 的 Gated DeltaNet、Kimi Delta Attention）以及<strong>块级稀疏注意力路线</strong>（NSA、DeepSeek Sparse Attention、InfLLM v2）正成为突破超长上下文瓶颈的两大前沿引擎。</p>
+<hr>
+<h2 id="基础架构选型决策树与-smollm3-最终拍板">基础架构选型决策树与 SmolLM3 最终拍板</h2>
+<p>将前述所有架构消融收束为一张可执行的工程选型清单：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Dense Transformer</th>
+<th>MoE</th>
+<th>Hybrid（SSM / Linear + Attn）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>算力效率（Perf/FLOP）</strong></td>
+<td>基线</td>
+<td><strong>最优</strong>（高 EL）</td>
+<td>超长上下文最优</td>
+</tr>
+<tr>
+<td><strong>显存占用</strong></td>
+<td><strong>最低</strong>（适合端侧/小卡）</td>
+<td>极高（所有专家常驻）</td>
+<td>中低（常量循环状态）</td>
+</tr>
+<tr>
+<td><strong>分布式工程难度</strong></td>
+<td>低（DP/TP/PP 成熟）</td>
+<td>高（EP、All-to-All、负载均衡）</td>
+<td>中高（专用核与混合并行）</td>
+</tr>
+<tr>
+<td><strong>长上下文成熟度</strong></td>
+<td>成熟（GQA/MLA + RNoPE + ABF/YaRN）</td>
+<td>成熟（同左）</td>
+<td>潜力最大但多跳推理/RL 待打磨</td>
+</tr>
+<tr>
+<td><strong>推荐场景</strong></td>
+<td>显存受限、端侧部署、短周期、首次自训</td>
+<td>集群显存充裕、追求极限训练/推理性价比</td>
+<td>百万级超长窗口刚需、具备底层内核研发团队</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure plotly-embed"><iframe src="../../embeds/e26_model-architecture-decision-flowchart.html" style="width:100%;height:520px;border:0;border-radius:6px;background:#fff;" loading="lazy"></iframe><figcaption>基础架构工程选型决策流程图：从部署显存约束、团队经验与长上下文目标出发锁定技术路线</figcaption></figure>
+<div class="takeaway"><p><strong>✅ SmolLM3-3B 最终架构配置清单</strong></p>
+<ul>
+<li><strong>主干</strong>：3B 稠密 Llama 风格 Decoder-only Transformer（端侧内存友好、3 个月周期可控）；</li>
+<li><strong>注意力</strong>：<strong>GQA（ratio=4）</strong>，在保住 MHA 精度的同时将 KV Cache 与 Decode HBM 搬运量压降至 1/4；</li>
+<li><strong>掩码模式</strong>：全程开启 <strong>Intra-Document Masking</strong>（基于 FlashAttention <code>varlen</code>），短上下文零损失、64k/128k 长上下文大幅提速；</li>
+<li><strong>词嵌入</strong>：<strong>Tied Word Embeddings</strong>，把宝贵参数预算留给 Transformer 深度；</li>
+<li><strong>位置编码</strong>：<strong>RNoPE（每 4 层去除 1 层 RoPE）</strong>，短上下文持平纯 RoPE、大幅强化长上下文检索外推；</li>
+<li><strong>稳定器</strong>：<strong>移除词嵌入层 Weight Decay</strong>；放弃 QK-norm（规避长上下文注意力稀释）与 Z-loss（规避未优化算子开销）。</li>
+</ul>
+</div>
+<details class="problem-details"><summary>本章综合自测题：四道核心系统与架构面试题</summary><div class="details-body"><ol>
+<li><strong>为什么在 1B–3B 规模下，把参数从 Untied Embeddings 挪去增加 Transformer 层数能稳定提升性能，而到了 70B 规模大家反而不再共享词嵌入？</strong>
+<ul>
+<li>答：因为嵌入层参数 $2Vd$ 随 $d$ 线性增长，而主体参数 $\approx 12 L d^2$ 随 $L d^2$ 增长。在 1B 规模（大词表 $V \approx 128\text{k}$）下，解绑嵌入耗掉 18%–35% 总参数，挤占核心计算深度；到了 70B 规模，双份嵌入仅占 3%，解绑允许输入表征与输出分类头自由特化而不挤占计算层预算。</li>
+</ul>
+</li>
+<li><strong>如果某团队在 MLA 架构里不小心把 Partial RoPE 改成了全维度 RoPE，训练还能跑通吗？推理会发生什么？</strong>
+<ul>
+<li>答：训练照常能跑通（因为训练期可以显式解压出各头 $K, V$）；但推理 Decode 阶段由于旋转矩阵 $R_{t-i}$ 阻断了 $W_q^{(h)}$ 与 $E^{(h)}$ 的离线吸收，不得不实时解压并缓存（或重算）所有注意力头的完整 $K$，导致 MLA 最核心的 $56\times$ KV Cache 压缩优势与矩阵吸收加速彻底失效。</li>
+</ul>
+</li>
+<li><strong>在 64k 上下文扩展阶段启用 FlashAttention <code>varlen</code> 文档掩码，除了消除跨文档噪声，为何能直接拉高有效吞吐（Tokens/s）？</strong>
+<ul>
+<li>答：因为绝大多数网页文档长度远短于 64k。<code>flash_attn_varlen_func</code> 根据 <code>cu_seqlens</code> 在 SRAM Tiling 层面直接跳过所有跨文档块，将有效 Attention FLOPs 从 $O(S^2)$ 压降为 $O(\sum_j L_j^2)$（若平均拼入 $m$ 篇文档则计算量降至 $1/m$），彻底消除了无效的二次方计算浪费。</li>
+</ul>
+</li>
+<li><strong>为何 Qwen 团队强调 MoE 负载均衡损失 $\mathcal{L}_{\text{Bal}} = \alpha \sum f_i P_i$ 必须使用 Global-batch 统计而非默认 Micro-batch 统计？</strong>
+<ul>
+<li>答：单个 Micro-batch 的 Token 数少、领域覆盖极不均匀（例如恰好主要包含代码或某一语种）。局部强行拉平 $f_i$ 会迫使本应由“代码专家”处理的 Token 被硬塞给其他专家，破坏专家专业化分工并抬高验证 Loss；改用跨卡 Global-batch 聚合后，批次内领域分布趋近真实语料分布，既保证设备级负载均衡又允许专家按领域深度特化。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../small-ablations/"><span class="pager-dir">← 上一章 (Part 1)</span><span class="pager-title">从小规模消融出发</span></a>
+        <a class="pager-card next" href="../architecture-tok-opt/"><span class="pager-dir">下一章 (Part 3) →</span><span class="pager-title">架构设计 II：分词与优化器</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#架构设计总纲约束驱动与前沿技术版图">架构设计总纲：约束驱动与前沿技术版图</a></li><li class="toc-h2"><a href="#注意力机制深度解析kv-cache-显存公式gqa-与-mla-压缩比">注意力机制深度解析：KV Cache 显存公式、GQA 与 MLA 压缩比</a></li><li class="toc-h3"><a href="#kv-cache-显存通用公式与压缩比推导">KV Cache 显存通用公式与压缩比推导</a></li><li class="toc-h3"><a href="#smollm3-注意力消融实测分析">SmolLM3 注意力消融实测分析</a></li><li class="toc-h2"><a href="#文档内掩码document-masking与-flashattention-varlen-机制">文档内掩码（Document Masking）与 FlashAttention varlen 机制</a></li><li class="toc-h3"><a href="#序列打包packing的跨文档污染问题">序列打包（Packing）的跨文档污染问题</a></li><li class="toc-h3"><a href="#flashattention-varlen-内核执行细节与-flops-节省定量分析">FlashAttention varlen 内核执行细节与 FLOPs 节省定量分析</a></li><li class="toc-h3"><a href="#skyladder-理论视角与-1b-消融实测">SkyLadder 理论视角与 1B 消融实测</a></li><li class="toc-h2"><a href="#词嵌入共享embedding-sharing小模型的参数性价比杠杆">词嵌入共享（Embedding Sharing）：小模型的参数性价比杠杆</a></li><li class="toc-h3"><a href="#等参-vs-同层消融实验12b-tied-vs-12b-untied-12l-vs-146b-untied-16l">等参 vs 同层消融实验（1.2B Tied vs 1.2B Untied 12L vs 1.46B Untied 16L）</a></li><li class="toc-h2"><a href="#位置编码与长上下文外推力学ropeabfyarnrnope-与范围掩码">位置编码与长上下文外推力学：RoPE、ABF/YaRN、RNoPE 与范围掩码</a></li><li class="toc-h3"><a href="#rope-旋转矩阵与相对位移不变性严格推导">RoPE 旋转矩阵与相对位移不变性严格推导</a></li><li class="toc-h3"><a href="#长上下文外推瓶颈与-abf-yarn-波长缩放原理">长上下文外推瓶颈与 ABF / YaRN 波长缩放原理</a></li><li class="toc-h3"><a href="#rnoperope-nope-交替与-partial-rope-mla-矩阵吸收证明">RNoPE（RoPE + NoPE 交替）与 Partial RoPE-MLA 矩阵吸收证明</a></li><li class="toc-h3"><a href="#限制注意力范围的工程模式与-attention-sinks">限制注意力范围的工程模式与 Attention Sinks</a></li><li class="toc-h2"><a href="#训练稳定性工程z-lossembedding-权重衰减与-qk-norm">训练稳定性工程：Z-loss、Embedding 权重衰减与 QK-norm</a></li><li class="toc-h3"><a href="#1-z-loss约束输出-softmax-配分函数">1. Z-loss：约束输出 Softmax 配分函数</a></li><li class="toc-h3"><a href="#2-移除-embedding-权重衰减layernorm-jacobian-1x-放大机理">2. 移除 Embedding 权重衰减：LayerNorm Jacobian $1/\|x\|$ 放大机理</a></li><li class="toc-h3"><a href="#3-qk-norm-与其他架构细节权衡">3. QK-norm 与其他架构细节权衡</a></li><li class="toc-h2"><a href="#moe-稀疏架构系统工程效率杠杆粒度共享专家与负载均衡">MoE 稀疏架构系统工程：效率杠杆、粒度、共享专家与负载均衡</a></li><li class="toc-h3"><a href="#效率杠杆efficiency-leverage-el与稀疏度扩展规律">效率杠杆（Efficiency Leverage, EL）与稀疏度扩展规律</a></li><li class="toc-h3"><a href="#专家粒度granularity与共享专家shared-experts">专家粒度（Granularity）与共享专家（Shared Experts）</a></li><li class="toc-h3"><a href="#负载均衡动力学辅助损失-vs-无损偏置-vs-全局批次统计">负载均衡动力学：辅助损失 vs 无损偏置 vs 全局批次统计</a></li><li class="toc-h2"><a href="#混合架构与门控线性注意力hybrid-amp-linear-attention">混合架构与门控线性注意力（Hybrid &amp;amp; Linear Attention）</a></li><li class="toc-h3"><a href="#矩阵结合律重排从-ot2-d-降维至-ot-d2">矩阵结合律重排：从 $O(T^2 d)$ 降维至 $O(T d^2)$</a></li><li class="toc-h3"><a href="#lightning-attention-与-minimax-m2-生产复盘">Lightning Attention 与 MiniMax-M2 生产复盘</a></li><li class="toc-h3"><a href="#门控线性注意力统一框架mathbfst-mathbfgt-odot-mathbfst-1-mathbfvt-mathbfkttop">门控线性注意力统一框架：$\mathbf{S}_t = \mathbf{G}_t \odot \mathbf{S}_{t-1} + \mathbf{v}_t \mathbf{k}_t^\top$</a></li><li class="toc-h2"><a href="#基础架构选型决策树与-smollm3-最终拍板">基础架构选型决策树与 SmolLM3 最终拍板</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>
